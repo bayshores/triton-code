@@ -3,8 +3,10 @@
 //! engine, run as a child program, talks to the model and runs the tools.
 
 pub mod ansi;
+pub mod approval;
 pub mod args;
 pub mod clock;
+pub mod commands;
 pub mod config;
 pub mod editor;
 pub mod engine;
@@ -21,6 +23,7 @@ pub mod outcome;
 pub mod paths;
 pub mod printer;
 pub mod protocol;
+pub mod report;
 pub mod rows;
 pub mod table;
 pub mod theme;

@@ -1,0 +1,41 @@
+//! Slash commands.
+
+use triton_code::args::Mode;
+use triton_code::commands::{Command, command_list, help_text, is_command, mode_from_name, parse_command, prompt_for};
+
+#[test]
+fn a_slash_line_is_a_name_in_small_letters_and_a_trimmed_argument() {
+    assert_eq!(parse_command("  /Mode  plan "), Some(Command { name: "mode".to_string(), arg: "plan".to_string() }));
+    assert_eq!(parse_command("/quit"), Some(Command { name: "quit".to_string(), arg: String::new() }));
+    assert_eq!(parse_command("hello /mode"), None);
+}
+
+#[test]
+fn modes_are_named_by_their_word_or_a_short_form() {
+    assert_eq!((mode_from_name(" Plan "), mode_from_name("sup"), mode_from_name("full-access")), (Some(Mode::Plan), Some(Mode::Supervised), Some(Mode::Full)));
+    assert_eq!(mode_from_name("turbo"), None);
+}
+
+#[test]
+fn only_listed_commands_are_commands() {
+    assert!(is_command("/status") && is_command("/export notes.txt"));
+    assert!(!is_command("/usr/bin/env") && !is_command("status"));
+    assert!(command_list().iter().any(|item| item.name == "/compact" && item.about.starts_with("Summarize")));
+}
+
+#[test]
+fn help_lists_each_command_with_its_hint_then_the_keys() {
+    let help = help_text();
+    assert!(help.starts_with("/help            show the commands and the keys\n/model [name]    show or switch the model\n"));
+    assert!(help.contains("\n!<command>       run a shell command here"));
+    assert!(help.ends_with("the mouse wheel too"));
+}
+
+#[test]
+fn init_becomes_a_request_to_the_agent_with_what_was_typed_after_it() {
+    let plain = prompt_for(&parse_command("/init").expect("a command")).expect("a request");
+    assert!(plain.starts_with("Look through this project and write an AGENTS.md"));
+    let extra = prompt_for(&parse_command("/init focus on tests").expect("a command")).expect("a request");
+    assert!(extra.ends_with("\n\nfocus on tests"));
+    assert_eq!(prompt_for(&parse_command("/status").expect("a command")), None);
+}

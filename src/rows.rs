@@ -118,7 +118,7 @@ fn user_rows(text: &str, ctx: &Ctx) -> Vec<String> {
 /// Markdown, two columns in, with no mark.
 fn answer_rows(text: &str, ctx: &Ctx) -> Vec<String> {
     let room = ctx.room(2);
-    let styled = style_markdown(text.trim_end(), ctx.theme, Some(room));
+    let styled = style_markdown(text.trim_end().trim_start_matches('\n'), ctx.theme, Some(room));
     let indent = |row: String| if row.is_empty() { row } else { format!("  {row}") };
     styled.split('\n').flat_map(|line| if line.is_empty() { vec![String::new()] } else { wrap_styled(line, room) }).map(indent).collect()
 }

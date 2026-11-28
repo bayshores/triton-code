@@ -1,8 +1,10 @@
 //! All tests in one program, so the computer links once.
 
 mod ansi;
+mod approval;
 mod args;
 mod clock;
+mod commands;
 mod config;
 mod editor;
 mod engine;
@@ -16,6 +18,7 @@ mod outcome;
 mod paths;
 mod printer;
 mod protocol;
+mod report;
 mod rows;
 mod theme;
 mod transcript;

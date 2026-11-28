@@ -1,0 +1,82 @@
+//! The texts of /status, /usage, /config, /memory, /permissions, /export and /copy.
+
+use serde_json::json;
+use triton_code::args::Mode;
+use triton_code::clock::civil_time;
+use triton_code::report::{Status, config_text, export_name, export_text, find_project_root, instruction_files, last_answer, memory_text, permissions_text, status_text, usage_text};
+use triton_code::transcript::{Collapse, Transcript};
+
+use crate::temp_dir;
+
+#[test]
+fn status_lines_up_its_values() {
+    let status = Status { model: "api-glm-5.3", mode: "auto", base_url: "https://gateway/v1", cwd: "/work", home: "/home/x/.triton-code", thread: None };
+    let text = status_text(&status);
+    assert!(text.starts_with("model:        api-glm-5.3\nmode:         auto\ngateway:      https://gateway/v1\n"));
+    assert!(text.ends_with("conversation: not started yet"));
+}
+
+#[test]
+fn usage_gives_tokens_and_how_full_the_conversation_is_and_says_there_is_no_cost() {
+    let text = usage_text(52_000, Some((11_860, 258_400)));
+    assert_eq!(text, "tokens used:  52.0k\nconversation: 4% full (11.9k of 258.4k tokens)\ncost:         the gateway does not report one");
+    assert!(usage_text(0, None).contains("conversation: not known yet"));
+}
+
+#[test]
+fn config_names_the_file_each_value_and_how_to_change_it() {
+    let home = std::path::Path::new("/home/x/.triton-code");
+    let settings = json!({ "model": "api-glm-5.3", "workingWords": ["Surfing", ["Paddling", "Paddled"]] });
+    let text = config_text(home, settings.as_object().expect("an object"));
+    assert!(text.starts_with("settings file: /home/x/.triton-code/triton.json\nmodel:        api-glm-5.3   change: /model <name>\n"));
+    assert!(text.contains("mode:         (not saved; auto is used)   change: /mode <mode>"));
+    assert!(text.ends_with("workingWords: Surfing, Paddling   change: edit the file"));
+}
+
+#[test]
+fn the_instruction_files_are_the_global_one_then_one_per_folder_from_the_project_s_root() {
+    let base = temp_dir("report-memory");
+    let (engine, deep) = (base.join("engine"), base.join("project/app/src"));
+    std::fs::create_dir_all(&deep).expect("folders");
+    std::fs::create_dir_all(base.join("project/.git")).expect("a repository");
+    std::fs::create_dir_all(&engine).expect("the engine home");
+    for file in [engine.join("AGENTS.md"), base.join("AGENTS.md"), base.join("project/AGENTS.md"), deep.join("AGENTS.md")] {
+        std::fs::write(file, "x").expect("a file");
+    }
+    assert_eq!(find_project_root(&deep), base.join("project"));
+    let files = instruction_files(&engine, &deep);
+    assert_eq!(files, [engine.join("AGENTS.md"), base.join("project/AGENTS.md"), deep.join("AGENTS.md")]);
+    let text = memory_text(&files, &deep);
+    assert!(text.contains("\n  AGENTS.md\n") && text.starts_with("Instruction files the agent reads:"));
+    assert!(memory_text(&[], &deep).starts_with("No AGENTS.md was found"));
+}
+
+#[test]
+fn permissions_marks_the_current_mode_among_all_five() {
+    let text = permissions_text(Mode::Edits);
+    assert!(text.starts_with("mode: edits\n"));
+    assert!(text.contains("\n  ▸ edits      changes and commands inside this folder run without a question"));
+    assert!(text.contains("\n    full       nothing asks, and nothing is fenced in"));
+    assert_eq!(text.lines().count(), 7);
+}
+
+#[test]
+fn export_writes_everything_out_and_copy_takes_the_last_answer() {
+    let mut log = Transcript::new(Collapse::None);
+    assert_eq!(last_answer(&log.entries), None);
+    log.user("hi");
+    log.answer("Hello.\n");
+    log.answer("\nBye.  ");
+    assert_eq!(export_text(&log.entries, "/work", "/home/x", 0), "▌ hi\n\n  Hello.\n\n  Bye.\n");
+    assert_eq!(last_answer(&log.entries), Some("Bye.".to_string()));
+}
+
+#[test]
+fn the_export_file_is_named_for_the_local_date_and_time() {
+    let moment = 1_795_836_207_000;
+    assert_eq!(civil_time(0, 0), (1970, 1, 1, 0, 0, 0));
+    assert_eq!(civil_time(951_782_400_000, 0), (2000, 2, 29, 0, 0, 0));
+    let (year, month, day, ..) = civil_time(moment, -8 * 3_600);
+    assert_eq!((year, month, day), (2026, 11, 27));
+    assert!(export_name(moment, -8 * 3_600).starts_with("triton-code-2026-11-27-") && export_name(moment, 0).ends_with(".txt"));
+}
