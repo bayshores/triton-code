@@ -1,7 +1,11 @@
 //! The live interface: what each key does, and what is drawn. It holds the text
 //! being typed, the open list and the selected answer; lines and answers go to
-//! the session. The conversation is printed into the terminal's own scrollback
-//! and the input area is kept under it.
+//! the session. It draws in one of two ways. Full screen takes the whole
+//! screen: the input area stays on the bottom rows and the conversation scrolls
+//! above it. Scrollback prints the conversation into the terminal's own
+//! scrollback and keeps the input area under it.
+
+mod full;
 
 use std::path::{Path, PathBuf};
 
@@ -9,6 +13,11 @@ use crate::approval::Card;
 use crate::branch::git_branch;
 use crate::commands::MenuItem;
 use crate::dock::{Dock, DockState, build_dock, list_matches};
+use crate::pager::Pager;
+use crate::pointer::Pointer;
+use crate::rows::RowCache;
+use crate::screen::Painter;
+use crate::view::{Frame, Scroll};
 use crate::editor::{Edit, Editor, Key, Press};
 use crate::files::{file_matches, fill_mention, list_files, mention_at};
 use crate::inputlog::{load_inputs, save_input};
@@ -29,6 +38,23 @@ const FILE_OFFERS: usize = 50;
 const FILE_LIMIT: usize = 5_000;
 /// How many earlier inputs the up arrow reaches.
 const PAST_INPUTS: usize = 500;
+
+/// How the conversation is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    /// The whole screen is the program's: the conversation scrolls above the input area.
+    #[default]
+    Fullscreen,
+    /// The conversation goes into the terminal's own scrollback.
+    Scrollback,
+}
+
+impl View {
+    /// The view for the `tui` setting: "default" is the terminal's scrollback, anything else full screen.
+    pub fn from_setting(setting: Option<&str>) -> View {
+        if setting == Some("default") { View::Scrollback } else { View::Fullscreen }
+    }
+}
 
 /// The interface's own state.
 #[derive(Debug, Default)]
@@ -51,6 +77,21 @@ pub struct Tui {
     printer: Printer,
     screen: Screen,
     drawn: Option<(Vec<String>, usize, usize)>,
+    view: View,
+    painter: Painter,
+    pointer: Pointer,
+    scroll: Scroll,
+    frame: Option<Frame>,
+    /// The rows on screen now, before a selection is marked on them.
+    shown: Vec<String>,
+    pager: Option<Pager>,
+    /// Keys pressed in the detail view since its last frame.
+    pager_keys: Vec<Key>,
+    /// The detail view's rows and page size when it was last drawn, for the wheel.
+    paged: (usize, usize),
+    cache: RowCache,
+    /// Codes that switch the terminal between views, written with the next frame.
+    pending: String,
 }
 
 /// True when `at` is set and less than `span` milliseconds before `now`.
@@ -59,11 +100,13 @@ fn within(at: Option<u64>, now: u64, span: u64) -> bool {
 }
 
 impl Tui {
-    /// An interface for the folder `cwd`; earlier inputs come from Triton's `home`.
-    pub fn new(home: &Path, cwd: &str) -> Tui {
+    /// An interface for the folder `cwd`, drawn as `view`; earlier inputs come from Triton's `home`.
+    pub fn new(home: &Path, cwd: &str, view: View) -> Tui {
         let mut editor = Editor::default();
         editor.set_history(load_inputs(home, cwd, PAST_INPUTS));
-        Tui { editor, home: home.to_path_buf(), cwd: cwd.to_string(), branch: git_branch(Path::new(cwd)), ..Tui::default() }
+        let mut tui = Tui { editor, home: home.to_path_buf(), cwd: cwd.to_string(), branch: git_branch(Path::new(cwd)), view, ..Tui::default() };
+        tui.enter();
+        tui
     }
 
     /// Follow the session: when a turn started, when a question appeared.
@@ -87,6 +130,7 @@ impl Tui {
     /// The window changed size: draw everything again.
     pub fn resized(&mut self) {
         self.drawn = None;
+        self.painter.reset();
     }
 
     /// Pasted text goes into the input as it is.
@@ -98,6 +142,10 @@ impl Tui {
     /// One key.
     pub fn key(&mut self, key: Key, session: &mut Session, link: &mut dyn Link, now: u64) {
         self.sync(session, now);
+        self.pointer.clear();
+        if self.detail_key(key, session) || self.scroll_key(key) {
+            return;
+        }
         let before = self.editor.text();
         if let Some(card) = session.asking().cloned() {
             self.approval_key(&card, key, session, link, now);
@@ -221,6 +269,7 @@ impl Tui {
             return;
         }
         save_input(&self.home, &self.cwd, &text);
+        self.scroll.follow = true;
         session.line(link, &text);
     }
 
@@ -269,9 +318,9 @@ impl Tui {
         build_dock(&state, ctx)
     }
 
-    /// What to write now: the rows that are final, for good; then the rows
-    /// that can still change and the input area, drawn again when they differ.
-    pub fn draw(&mut self, session: &Session, ctx: &Ctx, height: usize) -> String {
+    /// Scrollback: the rows that are final are printed for good; the rows that
+    /// can still change and the input area are drawn again when they differ.
+    fn draw_scrollback(&mut self, session: &Session, ctx: &Ctx, height: usize) -> String {
         let mut printed = Vec::new();
         let live = self.printer.flush(&session.log, ctx, &mut printed);
         let dock = self.dock(session, ctx);
@@ -286,8 +335,8 @@ impl Tui {
         out
     }
 
-    /// Print what is left and take the input area away.
-    pub fn close(&mut self, session: &Session, ctx: &Ctx) -> String {
+    /// Print what is left of the conversation and take the input area away.
+    fn close_scrollback(&mut self, session: &Session, ctx: &Ctx) -> String {
         let mut printed = Vec::new();
         let live = self.printer.flush(&session.log, ctx, &mut printed);
         let rest: String = live.iter().map(|row| format!("{row}\n")).collect();

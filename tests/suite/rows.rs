@@ -4,7 +4,7 @@
 use triton_code::feed::{FeedState, feed};
 use triton_code::rows::{Ctx, item_rows, layout_rows, work_summary};
 use triton_code::theme::{ColorDepth, PLAIN, Theme, Tone, strip_ansi};
-use triton_code::transcript::{Act, BannerInfo, ChangeKind, Collapse, FileChange, Item, Outcome, PlanState, Step, Transcript};
+use triton_code::transcript::{Act, BannerInfo, ChangeKind, Collapse, FileChange, Item, Outcome, PlanState, Quiet, Step, Thought, Transcript, Work};
 use triton_code::width::text_width;
 
 use crate::recorded;
@@ -174,4 +174,11 @@ fn a_recorded_conversation_fits_the_width_and_shows_the_edit() {
     assert!(rows.contains(&"│ 2 +beta changed".to_string()));
     assert!(rows.contains(&"└ added 2 lines, removed 2 lines".to_string()));
     assert!(rows.last().is_some_and(|row| row.starts_with("≈ Surfed ")));
+}
+
+#[test]
+fn thinking_breaks_between_words() {
+    let thought = Thought { text: "alpha beta gamma delta\nlast".to_string(), seconds: Some(2) };
+    let work = Item::Work(Work { steps: vec![Quiet::Thought(thought)], open: true, done: true });
+    assert_eq!(item_rows(&work, &Ctx { width: 14, ..CTX }), ["· thought 2s", "  alpha beta", "  gamma delta", "  last"]);
 }

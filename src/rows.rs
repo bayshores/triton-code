@@ -51,6 +51,43 @@ pub fn layout_rows(entries: &[Entry], ctx: &Ctx) -> Vec<String> {
     (0..entries.len()).flat_map(|index| spaced_rows(entries, index, ctx)).collect()
 }
 
+/// The rows of a whole conversation, and for each row the index of the item it belongs to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Laid {
+    /// The rows.
+    pub rows: Vec<String>,
+    /// For each row, its item's place in the conversation.
+    pub owners: Vec<usize>,
+}
+
+/// Rows that were drawn before, by the item's id, kept until the item or the way it is drawn changes.
+pub type RowCache = std::collections::HashMap<u64, ((u64, usize, bool, bool), Vec<String>)>;
+
+/// The whole conversation as rows that know their item. Items that will not
+/// change again are laid out once and kept in `cache`.
+pub fn layout_owned(entries: &[Entry], ctx: &Ctx, cache: &mut RowCache) -> Laid {
+    if cache.len() > entries.len() + 64 {
+        cache.retain(|uid, _| entries.iter().any(|entry| entry.uid == *uid));
+    }
+    let mut laid = Laid::default();
+    for (index, entry) in entries.iter().enumerate() {
+        let key = (entry.rev, ctx.width, ctx.verbose, index == 0);
+        let rows = match cache.get(&entry.uid) {
+            Some((kept, rows)) if *kept == key => rows.clone(),
+            _ => {
+                let rows = spaced(index, &entry.item, ctx);
+                if is_settled(&entry.item) {
+                    cache.insert(entry.uid, (key, rows.clone()));
+                }
+                rows
+            }
+        };
+        laid.owners.extend(std::iter::repeat_n(index, rows.len()));
+        laid.rows.extend(rows);
+    }
+    laid
+}
+
 /// One item with the empty row above it; the first item has none, and neither
 /// has a note that belongs to the item above.
 pub fn spaced_rows(entries: &[Entry], index: usize, ctx: &Ctx) -> Vec<String> {
@@ -218,7 +255,9 @@ fn work_rows(work: &Work, ctx: &Ctx) -> Vec<String> {
 
 fn thought_rows(thought: &Thought, ctx: &Ctx) -> Vec<String> {
     let head = thought.seconds.map_or("· thinking…".to_string(), |seconds| format!("· thought {seconds}s"));
-    let text = wrap_text(&thought.text, ctx.room(2)).into_iter().map(|row| ctx.paint(Tone::Italic, &ctx.paint(Tone::Grey, &format!("  {row}"))));
+    // Thinking is prose, so its lines break between words.
+    let lines = thought.text.split('\n').filter(|_| !thought.text.is_empty());
+    let text = lines.flat_map(|line| wrap_styled(line, ctx.room(2))).map(|row| ctx.paint(Tone::Italic, &ctx.paint(Tone::Grey, &format!("  {row}"))));
     std::iter::once(ctx.paint(Tone::Grey, &head)).chain(text).collect()
 }
 

@@ -107,7 +107,7 @@ const BODY_ROWS: usize = 14;
 const LIST_ROWS: usize = 6;
 const POINTER: &str = "▸";
 const HELP_COLUMN: usize = 30;
-const KEY_HELP: [(&str, &str); 12] = [
+const KEY_HELP: [(&str, &str); 14] = [
     ("/", "commands"),
     ("$", "skills"),
     ("@", "mention a file"),
@@ -118,6 +118,8 @@ const KEY_HELP: [(&str, &str); 12] = [
     ("↑ ↓", "history"),
     ("esc esc", "clear the input"),
     ("tab", "fill in from the list"),
+    ("ctrl+o", "everything in full"),
+    ("pgup pgdn", "scroll (full screen)"),
     ("ctrl+c ×2", "exit"),
     ("ctrl+d", "exit"),
 ];

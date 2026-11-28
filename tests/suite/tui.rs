@@ -9,25 +9,30 @@ use triton_code::rows::Ctx;
 use triton_code::session::{Session, Setup};
 use triton_code::theme::{PLAIN, strip_ansi};
 use triton_code::transcript::Collapse;
-use triton_code::tui::Tui;
+use triton_code::tui::{Tui, View};
 use triton_code::words::own_words;
 
 use crate::{FakeLink, temp_dir};
 
-fn ctx(now: u64) -> Ctx<'static> {
+pub fn ctx(now: u64) -> Ctx<'static> {
     Ctx { theme: PLAIN, width: 60, cwd: Some("/work"), home: "/home/x", verbose: false, now, utc_offset: 0 }
 }
 
-struct Rig {
+pub struct Rig {
     home: std::path::PathBuf,
-    tui: Tui,
-    session: Session,
-    link: FakeLink,
-    now: u64,
+    pub tui: Tui,
+    pub session: Session,
+    pub link: FakeLink,
+    pub now: u64,
+}
+
+/// An interface on a session whose conversation "t1" is open, drawn in the terminal's scrollback.
+fn rig(name: &str) -> Rig {
+    rig_view(name, View::Scrollback)
 }
 
 /// An interface on a session whose conversation "t1" is open.
-fn rig(name: &str) -> Rig {
+pub fn rig_view(name: &str, view: View) -> Rig {
     let home = temp_dir(name);
     let cwd = temp_dir(&format!("{name}-cwd")).to_string_lossy().into_owned();
     let config = Config { home: home.clone(), base_url: "https://gateway.test".to_string(), model: "api-glm-5.3".to_string(), mode: Mode::Auto };
@@ -35,19 +40,20 @@ fn rig(name: &str) -> Rig {
     let (mut session, mut link) = (Session::new(setup), FakeLink::default());
     session.open(&mut link, "0.1.0", None, false);
     session.incoming(&mut link, Incoming::Answer { id: 2, outcome: Ok(json!({ "thread": { "id": "t1" } })) });
-    Rig { tui: Tui::new(&home, &cwd), home, session, link, now: 10_000 }
+    session.log.collapse = if view == View::Fullscreen { Collapse::All } else { Collapse::Looks };
+    Rig { tui: Tui::new(&home, &cwd, view), home, session, link, now: 10_000 }
 }
 
 impl Rig {
-    fn key(&mut self, key: Key) {
+    pub fn key(&mut self, key: Key) {
         self.tui.key(key, &mut self.session, &mut self.link, self.now);
     }
 
-    fn press(&mut self, press: Press) {
+    pub fn press(&mut self, press: Press) {
         self.key(Key::plain(press));
     }
 
-    fn kind(&mut self, text: &str) {
+    pub fn kind(&mut self, text: &str) {
         text.chars().for_each(|character| self.press(Press::Char(character)));
     }
 
@@ -55,7 +61,7 @@ impl Rig {
         self.tui.dock(&self.session, &ctx(self.now)).lines
     }
 
-    fn notice(&mut self, method: &str, params: Value) {
+    pub fn notice(&mut self, method: &str, params: Value) {
         self.session.incoming(&mut self.link, Incoming::Notice { method: method.to_string(), params });
     }
 
@@ -256,7 +262,7 @@ fn sent_lines_are_saved_and_are_there_for_the_up_arrow_in_the_next_session() {
     rig.kind("remember me");
     rig.press(Press::Return);
     let cwd = rig.link.requests[1].1["cwd"].as_str().expect("a folder").to_string();
-    let mut next = Tui::new(&rig.home, &cwd);
+    let mut next = Tui::new(&rig.home, &cwd, View::Scrollback);
     let mut session = rig.session;
     next.key(Key::plain(Press::Up), &mut session, &mut rig.link, 0);
     assert_eq!(next.editor.text(), "remember me");

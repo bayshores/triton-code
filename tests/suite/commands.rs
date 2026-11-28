@@ -28,7 +28,7 @@ fn help_lists_each_command_with_its_hint_then_the_keys() {
     let help = help_text();
     assert!(help.starts_with("/help            show the commands and the keys\n/model [name]    show or switch the model\n"));
     assert!(help.contains("\n!<command>       run a shell command here"));
-    assert!(help.ends_with("the mouse wheel too"));
+    assert!(help.ends_with("drag             select text and copy it (full screen)"));
 }
 
 #[test]

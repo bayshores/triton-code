@@ -13,7 +13,8 @@ use triton_code::config::{Config, KEY_NAME, load_config};
 use triton_code::engine::Engine;
 use triton_code::env::Env;
 use triton_code::fault::Fault;
-use triton_code::keys::editor_key;
+use triton_code::config::read_settings;
+use triton_code::keys::{editor_key, mouse_event};
 use triton_code::look::NOTICE;
 use triton_code::models::fetch_models;
 use triton_code::oneshot::{OneShot, Step};
@@ -24,7 +25,7 @@ use triton_code::rows::Ctx;
 use triton_code::session::{Effect, Session, Setup};
 use triton_code::theme::{Theme, color_support};
 use triton_code::transcript::Collapse;
-use triton_code::tui::Tui;
+use triton_code::tui::{Tui, View};
 use triton_code::words::{own_words, pick_word};
 
 fn main() {
@@ -119,6 +120,11 @@ impl Place<'_> {
             }
         }
         farewell
+    }
+
+    /// The view the settings file asks for; full screen when it does not say.
+    fn view(&self) -> View {
+        View::from_setting(read_settings(&self.config.home).get("tui").and_then(|view| view.as_str()))
     }
 }
 
@@ -218,6 +224,8 @@ impl RawTerminal {
 
 impl Drop for RawTerminal {
     fn drop(&mut self) {
+        // Mouse reports are turned off here as well, so a crash does not leave them on.
+        print!("\u{1b}[?1006l\u{1b}[?1002l\u{1b}[?1000l");
         let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
         let _ = disable_raw_mode();
     }
@@ -239,7 +247,7 @@ const TICK: Duration = Duration::from_millis(100);
 /// How long the loop sleeps when nothing runs.
 const IDLE: Duration = Duration::from_millis(1_000);
 
-/// The live interface: the conversation in the terminal's scrollback, the input area under it.
+/// The live interface: full screen, or the conversation in the terminal's scrollback with the input area under it.
 fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
     let (sender, inbox) = mpsc::channel();
     let mut engine = place.engine(&sender)?;
@@ -247,8 +255,9 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
     read_terminal(sender.clone());
     let mut out = std::io::stdout();
     let mut session = place.session(true);
+    let (mut tui, mut ticked) = (Tui::new(&place.config.home, place.cwd, place.view()), Instant::now());
+    session.log.collapse = tui.collapse();
     session.open(&mut engine, env!("CARGO_PKG_VERSION"), flags.resume.as_deref(), flags.continue_last);
-    let (mut tui, mut ticked) = (Tui::new(&place.config.home, place.cwd), Instant::now());
     loop {
         let first = inbox.recv_timeout(if session.busy { TICK } else { IDLE }).ok();
         for event in first.into_iter().chain(inbox.try_iter()) {
@@ -256,8 +265,10 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
             live_event(event, &mut tui, &mut session, &mut engine);
         }
         if ticked.elapsed() >= TICK {
-            tui.tick();
-            ticked = Instant::now();
+            (_, ticked) = (tui.tick(), Instant::now());
+        }
+        if session.effects.iter().any(|effect| matches!(effect, Effect::SetView(_))) {
+            tui.set_view(place.view(), &mut session);
         }
         let farewell = place.carry_out(&mut session, &sender, &mut out);
         let text = if farewell.is_some() { tui.close(&session, &place.ctx()) } else { tui.draw(&session, &place.ctx(), terminal_size().1) };
@@ -277,6 +288,11 @@ fn live_event(event: Event, tui: &mut Tui, session: &mut Session, engine: &mut E
         Event::Terminal(TermEvent::Key(key)) => {
             if let Some(key) = editor_key(&key) {
                 tui.key(key, session, engine, now_ms());
+            }
+        }
+        Event::Terminal(TermEvent::Mouse(mouse)) => {
+            if let Some((mouse, at)) = mouse_event(&mouse) {
+                tui.mouse(mouse, at, session, engine, now_ms());
             }
         }
         Event::Terminal(TermEvent::Paste(text)) => tui.paste(&text),

@@ -118,11 +118,11 @@ fn files_for_a_mention_are_listed_with_a_long_path_keeping_its_end() {
 #[test]
 fn the_key_list_takes_the_place_of_the_bottom_rows() {
     let made = dock(&DockState { help: true, ..BASE });
-    assert_eq!(made.lines.len(), 4 + 12);
+    assert_eq!(made.lines.len(), 4 + 14);
     assert_eq!(made.lines[4], "  /          commands");
     let wide = build_dock(&DockState { help: true, ..BASE }, &Ctx { width: 100, ..CTX });
     assert_eq!(wide.lines[4], "  /          commands           $          skills             @          mention a file");
-    assert_eq!(wide.lines.len(), 4 + 4);
+    assert_eq!(wide.lines.len(), 4 + 5);
 }
 
 #[test]

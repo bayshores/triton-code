@@ -1,0 +1,259 @@
+//! The two views, the detail view over them, and the mouse.
+
+use super::{Tui, View};
+use crate::dock::{Spot, list_matches};
+use crate::editor::{Key, Press};
+use crate::files::fill_mention;
+use crate::pager::{Pager, pager_frame, pager_key, pager_page, pager_scroll};
+use crate::pointer::{Mouse, PointerAct};
+use crate::protocol::Link;
+use crate::rows::{Ctx, layout_owned};
+use crate::screen::Screen;
+use crate::session::{Effect, Session};
+use crate::transcript::{Collapse, Item};
+use crate::view::{Hit, Scroll, full_frame, hit_test, with_selection};
+
+/// A screen of the program's own; leaving it brings back what the terminal showed before.
+const ALT_ON: &str = "\u{1b}[?1049h";
+const ALT_OFF: &str = "\u{1b}[?1049l";
+/// Click, drag and wheel reports, in the form that has no column limit.
+const MOUSE_ON: &str = "\u{1b}[?1000h\u{1b}[?1002h\u{1b}[?1006h";
+const MOUSE_OFF: &str = "\u{1b}[?1006l\u{1b}[?1002l\u{1b}[?1000l";
+const SHOW_CURSOR: &str = "\u{1b}[?25h";
+
+impl Tui {
+    /// How the conversation is drawn now.
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    /// The rows on the screen now, in full screen and in the detail view.
+    pub fn on_screen(&self) -> &[String] {
+        &self.shown
+    }
+
+    /// Which steps the conversation gathers into groups for this view: full
+    /// screen has clicks to open a group, so commands are gathered too.
+    pub fn collapse(&self) -> Collapse {
+        if self.view == View::Fullscreen { Collapse::All } else { Collapse::Looks }
+    }
+
+    /// Start drawing the current way.
+    pub(super) fn enter(&mut self) {
+        if self.view == View::Fullscreen {
+            self.pending.push_str(&format!("{ALT_ON}{MOUSE_ON}"));
+            self.painter.reset();
+        } else {
+            self.screen = Screen::default();
+        }
+        (self.frame, self.drawn) = (None, None);
+    }
+
+    /// Stop drawing the current way and give the terminal back as it was.
+    fn leave(&mut self) {
+        let codes = if self.view == View::Fullscreen { format!("{MOUSE_OFF}{SHOW_CURSOR}{ALT_OFF}") } else { self.screen.close() };
+        self.pending.push_str(&codes);
+        (self.frame, self.drawn) = (None, None);
+    }
+
+    /// Change how the conversation is drawn, while running.
+    pub fn set_view(&mut self, view: View, session: &mut Session) {
+        if view == self.view {
+            return;
+        }
+        self.close_pager();
+        self.leave();
+        self.view = view;
+        session.log.collapse = self.collapse();
+        self.enter();
+    }
+
+    /// What to write now, so the terminal shows the session as it is.
+    pub fn draw(&mut self, session: &Session, ctx: &Ctx, height: usize) -> String {
+        self.sync(session, ctx.now);
+        if session.asking().is_some() {
+            self.close_pager();
+        }
+        self.feed_pager(session, ctx, height);
+        let frame = match (self.pager.is_some(), self.view) {
+            (true, _) => self.draw_pager(session, ctx, height),
+            (false, View::Fullscreen) => self.draw_full(session, ctx, height),
+            (false, View::Scrollback) => self.draw_scrollback(session, ctx, height),
+        };
+        format!("{}{frame}", std::mem::take(&mut self.pending))
+    }
+
+    /// Leave for good: the terminal gets back what it showed, and in scrollback the rest of the conversation.
+    pub fn close(&mut self, session: &Session, ctx: &Ctx) -> String {
+        self.close_pager();
+        let last = if self.view == View::Scrollback { self.close_scrollback(session, ctx) } else { String::new() };
+        self.leave();
+        format!("{}{last}", std::mem::take(&mut self.pending))
+    }
+
+    /// Full screen: the conversation in the rows on top, the input area on the bottom rows.
+    fn draw_full(&mut self, session: &Session, ctx: &Ctx, height: usize) -> String {
+        let laid = layout_owned(&session.log.entries, ctx, &mut self.cache);
+        let dock = self.dock(session, ctx);
+        let frame = full_frame(laid, dock, &mut self.scroll, (ctx.width, height), &ctx.theme);
+        if self.frame.as_ref().is_some_and(|old| old.top != frame.top) {
+            self.pointer.clear();
+        }
+        let out = self.show(frame.lines.clone(), frame.cursor, ctx.width);
+        self.frame = Some(frame);
+        out
+    }
+
+    /// Paint a whole screen, with the selection marked on it.
+    fn show(&mut self, lines: Vec<String>, cursor: Option<(usize, usize)>, width: usize) -> String {
+        let marked = self.pointer.selection.as_ref().map(|selection| with_selection(&lines, selection));
+        let out = self.painter.paint(marked.as_ref().unwrap_or(&lines), cursor, width);
+        self.shown = lines;
+        out
+    }
+
+    /// The conversation in full, and the rows where each message from the user starts.
+    fn verbose_rows(&mut self, session: &Session, ctx: &Ctx) -> (Vec<String>, Vec<usize>) {
+        let laid = layout_owned(&session.log.entries, &Ctx { verbose: true, ..*ctx }, &mut self.cache);
+        let starts = |row: &usize| *row > 0 && laid.owners[*row] != laid.owners[*row - 1] && matches!(session.log.entries[laid.owners[*row]].item, Item::User(_));
+        let marks = (0..laid.rows.len()).filter(starts).map(|row| row + 1).collect();
+        (laid.rows, marks)
+    }
+
+    fn draw_pager(&mut self, session: &Session, ctx: &Ctx, height: usize) -> String {
+        let (rows, _) = self.verbose_rows(session, ctx);
+        let Some(pager) = self.pager.as_mut() else { return String::new() };
+        let frame = pager_frame(&rows, pager, (ctx.width, height), &ctx.theme);
+        self.paged = (rows.len(), pager_page(height));
+        self.show(frame, None, ctx.width)
+    }
+
+    /// Ctrl+O opens the detail view, unless a question is waiting. While open it takes every key.
+    pub(super) fn detail_key(&mut self, key: Key, session: &Session) -> bool {
+        if self.pager.is_none() {
+            let opens = key.ctrl && key.press == Press::Char('o') && session.asking().is_none();
+            if opens {
+                self.open_pager();
+            }
+            return opens;
+        }
+        // The rows are laid out again at the next frame; the key only needs their count and the marks.
+        self.pager_keys.push(key);
+        true
+    }
+
+    /// Give the detail view the keys pressed since its last frame.
+    fn feed_pager(&mut self, session: &Session, ctx: &Ctx, height: usize) {
+        if self.pager_keys.is_empty() {
+            return;
+        }
+        let (rows, marks) = self.verbose_rows(session, ctx);
+        for key in std::mem::take(&mut self.pager_keys) {
+            let Some(pager) = self.pager.as_mut() else { return };
+            if key.press == Press::Char('[') && pager.typing.is_none() {
+                return self.dump(&rows);
+            }
+            if !pager_key(pager, key, &rows, pager_page(height), &marks) {
+                return self.close_pager();
+            }
+        }
+    }
+
+    /// The detail view has a screen of its own; in scrollback, the conversation's screen waits untouched.
+    fn open_pager(&mut self) {
+        if self.view == View::Scrollback {
+            self.pending.push_str(ALT_ON);
+        }
+        self.painter.reset();
+        self.pointer.clear();
+        self.pager = Some(Pager::default());
+    }
+
+    pub(super) fn close_pager(&mut self) {
+        if self.pager.take().is_none() {
+            return;
+        }
+        self.pager_keys.clear();
+        self.painter.reset();
+        if self.view == View::Scrollback {
+            self.pending.push_str(&format!("{SHOW_CURSOR}{ALT_OFF}"));
+        }
+    }
+
+    /// "[": write the conversation in full into the terminal's own scrollback, and close the detail view.
+    fn dump(&mut self, rows: &[String]) {
+        let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+        self.close_pager();
+        if self.view == View::Scrollback {
+            let printed = self.screen.print(&text);
+            self.pending.push_str(&printed);
+        } else {
+            self.pending.push_str(&format!("{MOUSE_OFF}{ALT_OFF}{}{ALT_ON}{MOUSE_ON}", text.replace('\n', "\r\n")));
+        }
+    }
+
+    /// Full screen: PgUp and PgDn move half a screen, Ctrl+Home goes to the start, Ctrl+End to the end.
+    pub(super) fn scroll_key(&mut self, key: Key) -> bool {
+        let Some(frame) = self.frame.as_ref().filter(|_| self.view == View::Fullscreen) else { return false };
+        let half = (frame.avail / 2).max(1) as isize;
+        match key.press {
+            Press::PageUp => self.scroll_by(-half),
+            Press::PageDown => self.scroll_by(half),
+            Press::Home if key.ctrl => self.scroll_by(-(frame.total as isize)),
+            Press::End if key.ctrl => self.scroll.follow = true,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Move the conversation by rows. Away from the end it stops following; back at the end it follows again.
+    fn scroll_by(&mut self, rows: isize) {
+        // Each frame leaves the row it started at in `scroll.top`, so several moves between two frames add up.
+        self.scroll = Scroll { top: (self.scroll.top as isize + rows).max(0) as usize, follow: false };
+    }
+
+    /// One mouse event at a place on the screen.
+    pub fn mouse(&mut self, mouse: Mouse, at: Spot, session: &mut Session, link: &mut dyn Link, now: u64) {
+        if self.view == View::Scrollback && self.pager.is_none() {
+            return;
+        }
+        match self.pointer.handle(mouse, at, &self.shown, now) {
+            PointerAct::Scroll(rows) => match self.pager.as_mut() {
+                Some(pager) => pager_scroll(pager, rows, self.paged.0, self.paged.1),
+                None => self.scroll_by(rows),
+            },
+            PointerAct::Click(at) => self.click(at, session, link),
+            PointerAct::Copy(text) => session.effects.push(Effect::Copy(text)),
+            PointerAct::None => {}
+        }
+    }
+
+    /// One click: open or close a result, place the cursor, pick a list row or an answer, or go to the end.
+    fn click(&mut self, at: Spot, session: &mut Session, link: &mut dyn Link) {
+        let Some(frame) = self.frame.as_ref().filter(|_| self.pager.is_none()) else { return };
+        let top = frame.top;
+        match hit_test(frame, at.row, at.col) {
+            Some(Hit::Jump) => self.scroll.follow = true,
+            // The clicked row stays where it is while the item under it grows or shrinks.
+            Some(Hit::Item(index)) if session.log.toggle(index) => self.scroll = Scroll { top, follow: false },
+            Some(Hit::Input(cursor)) => self.editor.cursor = cursor,
+            Some(Hit::List(index)) => self.pick(index, session),
+            Some(Hit::Answer(index)) if session.asking().is_some() => {
+                session.answer(link, index);
+                self.asked_at = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Take a row of the open list: a command or a skill goes into the input, a file into the "@" mention.
+    fn pick(&mut self, index: usize, session: &Session) {
+        let matches = list_matches(&self.editor.text(), &super::skill_items(session));
+        if let Some(item) = matches.get(index) {
+            return self.editor.set_text(&item.name);
+        }
+        if let Some(file) = self.file_offers().get(index) {
+            (self.editor.chars, self.editor.cursor) = fill_mention(&self.editor.chars, self.editor.cursor, file);
+        }
+    }
+}

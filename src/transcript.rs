@@ -279,6 +279,17 @@ impl Transcript {
         Transcript { entries, version: 0, epoch: 0, model, collapse, now: 0, streamed: false, next_uid: 1 }
     }
 
+    /// Show a step or a group of quiet steps in full, or short again. False when the item is neither.
+    pub fn toggle(&mut self, index: usize) -> bool {
+        match self.entries.get_mut(index).map(|entry| &mut entry.item) {
+            Some(Item::Step(step)) => step.open = !step.open,
+            Some(Item::Work(work)) => work.open = !work.open,
+            _ => return false,
+        }
+        self.touch(index);
+        true
+    }
+
     /// Say that the entry at `index` changed.
     pub fn touch(&mut self, index: usize) {
         self.entries[index].rev += 1;

@@ -1,17 +1,10 @@
-//! Keys as the terminal library reports them, turned into the editor's keys.
+//! Keys and the mouse as the terminal library reports them, turned into the interface's own.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
+use crate::dock::Spot;
 use crate::editor::{Key, Press};
-
-/// A key the interface handles before the editor: scrolling and the detail view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Extra {
-    /// Page Up.
-    PageUp,
-    /// Page Down.
-    PageDown,
-}
+use crate::pointer::Mouse;
 
 /// The editor's key for a key event; `None` for a key being let go.
 pub fn editor_key(event: &KeyEvent) -> Option<Key> {
@@ -36,6 +29,8 @@ pub fn editor_key(event: &KeyEvent) -> Option<Key> {
         KeyCode::End => Press::End,
         KeyCode::Backspace => Press::Backspace,
         KeyCode::Delete => Press::Delete,
+        KeyCode::PageUp => Press::PageUp,
+        KeyCode::PageDown => Press::PageDown,
         _ => Press::Other,
     };
     // A capital letter arrives with Shift held; the letter already says so.
@@ -43,11 +38,15 @@ pub fn editor_key(event: &KeyEvent) -> Option<Key> {
     Some(Key { press, ctrl, meta, shift })
 }
 
-/// The scrolling key of a key event, when it is one.
-pub fn extra_key(event: &KeyEvent) -> Option<Extra> {
-    match event.code {
-        KeyCode::PageUp if event.kind != KeyEventKind::Release => Some(Extra::PageUp),
-        KeyCode::PageDown if event.kind != KeyEventKind::Release => Some(Extra::PageDown),
-        _ => None,
-    }
+/// What the mouse did and where; `None` for what the interface does not use (other buttons, moving without a button).
+pub fn mouse_event(event: &MouseEvent) -> Option<(Mouse, Spot)> {
+    let mouse = match event.kind {
+        MouseEventKind::Down(MouseButton::Left) => Mouse::Down,
+        MouseEventKind::Up(MouseButton::Left) => Mouse::Up,
+        MouseEventKind::Drag(MouseButton::Left) => Mouse::Drag,
+        MouseEventKind::ScrollUp => Mouse::Wheel(-1),
+        MouseEventKind::ScrollDown => Mouse::Wheel(1),
+        _ => return None,
+    };
+    Some((mouse, Spot { row: usize::from(event.row), col: usize::from(event.column) }))
 }

@@ -30,6 +30,10 @@ pub enum Press {
     Backspace,
     /// The key that deletes under the cursor.
     Delete,
+    /// Page Up.
+    PageUp,
+    /// Page Down.
+    PageDown,
     /// Any other key.
     Other,
 }

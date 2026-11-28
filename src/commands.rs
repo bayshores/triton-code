@@ -65,11 +65,13 @@ It is read at the start of every session, so keep it short: what the project is,
 test and run it, how the code is laid out, and the conventions that cannot be seen from the code itself. \
 Do not list every file and leave out general advice.";
 
-const KEYS: [&str; 4] = [
+const KEYS: [&str; 6] = [
     "!<command>       run a shell command here; the agent sees the output",
     "@<file>          name a file; Tab picks from the list",
     "ctrl+o           show everything in full: thinking, steps, results",
-    "pgup / pgdn      scroll the conversation (full-screen view); the mouse wheel too",
+    "pgup / pgdn      scroll the conversation in full screen; the wheel works too",
+    "click            open or close a step or a group (full screen)",
+    "drag             select text and copy it (full screen)",
 ];
 
 /// The commands, for the menu that opens when a slash is typed.

@@ -2,7 +2,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use triton_code::editor::{Key, Press};
-use triton_code::keys::{Extra, editor_key, extra_key};
+use triton_code::keys::editor_key;
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> Option<Key> {
     editor_key(&KeyEvent::new(code, modifiers))
@@ -24,6 +24,5 @@ fn ctrl_j_and_shift_return_mean_a_new_line_and_a_released_key_is_nothing() {
     assert_eq!(key(KeyCode::Enter, KeyModifiers::SHIFT), Some(Key::plain(Press::Newline)));
     let released = KeyEvent::new_with_kind(KeyCode::Char('a'), KeyModifiers::NONE, KeyEventKind::Release);
     assert_eq!(editor_key(&released), None);
-    assert_eq!(extra_key(&KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE)), Some(Extra::PageUp));
-    assert_eq!(extra_key(&KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)), None);
+    assert_eq!(key(KeyCode::PageUp, KeyModifiers::NONE), Some(Key::plain(Press::PageUp)));
 }
