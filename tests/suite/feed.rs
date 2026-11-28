@@ -103,11 +103,35 @@ fn an_interrupted_turn_gets_no_closing_line_and_its_steps_end() {
 }
 
 #[test]
-fn a_command_the_user_typed_is_not_a_step() {
+fn a_command_the_user_typed_shows_what_it_printed_and_gets_no_closing_line() {
     let mut log = Transcript::new(Collapse::None);
-    let item = json!({ "type": "commandExecution", "id": "c1", "command": "/bin/zsh -lc ls", "source": "userShell", "commandActions": [] });
-    feed("item/started", &json!({ "item": item }), &mut log, &mut FeedState::default());
-    assert!(log.entries.is_empty());
+    let mut state = FeedState::default();
+    log.user("!ls");
+    let item = |status: &str, output: &str, code: i64| {
+        json!({ "item": { "type": "commandExecution", "id": "c1", "command": "/bin/zsh -lc ls", "source": "userShell", "status": status, "commandActions": [], "aggregatedOutput": output, "exitCode": code } })
+    };
+    feed("turn/started", &json!({ "turn": { "id": "t1" } }), &mut log, &mut state);
+    feed("item/started", &item("inProgress", "", 0), &mut log, &mut state);
+    feed("item/completed", &item("completed", "\u{1b}[32ma.rs\u{1b}[0m\nb.rs\t1\n", 0), &mut log, &mut state);
+    feed("turn/completed", &json!({ "turn": { "status": "completed" } }), &mut log, &mut state);
+    assert_eq!(log.entries.len(), 2);
+    let Item::Note(note) = &log.entries[1].item else { panic!("a note") };
+    assert_eq!((note.text.as_str(), note.mark, note.tone), ("a.rs\nb.rs  1\n", true, None));
+    log.user("!false");
+    feed("item/completed", &item("failed", "", 1), &mut log, &mut state);
+    let Item::Note(failed) = &log.entries[3].item else { panic!("a note") };
+    assert_eq!((failed.text.as_str(), failed.tone), ("Exit code 1\n", Some(Tone::Bad)));
+}
+
+#[test]
+fn a_compaction_is_noted_and_gets_no_closing_line() {
+    let mut log = Transcript::new(Collapse::None);
+    let mut state = FeedState::default();
+    feed("turn/started", &json!({ "turn": { "id": "t1" } }), &mut log, &mut state);
+    feed("item/completed", &json!({ "item": { "type": "contextCompaction", "id": "x" } }), &mut log, &mut state);
+    feed("turn/completed", &json!({ "turn": { "status": "completed" } }), &mut log, &mut state);
+    assert_eq!(log.entries.len(), 1);
+    assert!(matches!(&log.entries[0].item, Item::Note(note) if note.text == "≈ Conversation compacted\n"));
 }
 
 #[test]

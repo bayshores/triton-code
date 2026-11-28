@@ -22,7 +22,13 @@ pub struct FeedState {
     tokens_before: u64,
     started: u64,
     problem: Option<String>,
+    /// The model did something this turn. A turn that only ran the user's own
+    /// shell command or a compaction gets no closing line.
+    worked: bool,
 }
+
+/// The most rows of a user's shell command shown in the conversation.
+const SHELL_ROWS: usize = 20;
 
 fn text<'a>(value: &'a Value, name: &str) -> &'a str {
     value[name].as_str().unwrap_or_default()
@@ -33,9 +39,9 @@ pub fn feed(method: &str, params: &Value, log: &mut Transcript, state: &mut Feed
     let item = &params["item"];
     match method {
         "turn/started" => start_turn(&params["turn"], log, state),
-        "item/started" => started(item, log),
+        "item/started" => started(item, log, state),
         "item/agentMessage/delta" => log.delta(text(params, "delta")),
-        "item/completed" => completed(item, log),
+        "item/completed" => completed(item, log, state),
         "thread/tokenUsage/updated" => count_tokens(&params["tokenUsage"], state),
         "error" if params["willRetry"] != true => state.problem = Some(text(&params["error"], "message").to_string()),
         "turn/completed" => end_turn(&params["turn"], log, state),
@@ -48,6 +54,7 @@ fn start_turn(turn: &Value, log: &Transcript, state: &mut FeedState) {
     state.tokens_before = state.tokens;
     state.started = log.now;
     state.problem = None;
+    state.worked = false;
 }
 
 fn count_tokens(usage: &Value, state: &mut FeedState) {
@@ -56,7 +63,13 @@ fn count_tokens(usage: &Value, state: &mut FeedState) {
     state.context = filled.zip(usage["modelContextWindow"].as_u64());
 }
 
-fn started(item: &Value, log: &mut Transcript) {
+/// True for the items the model produces; the user's own message and shell command are not.
+fn is_work(item: &Value) -> bool {
+    !matches!(text(item, "type"), "userMessage" | "contextCompaction") && item["source"] != "userShell"
+}
+
+fn started(item: &Value, log: &mut Transcript, state: &mut FeedState) {
+    state.worked |= is_work(item);
     if item["type"] == "reasoning" {
         return log.think();
     }
@@ -65,8 +78,10 @@ fn started(item: &Value, log: &mut Transcript) {
     }
 }
 
-fn completed(item: &Value, log: &mut Transcript) {
+fn completed(item: &Value, log: &mut Transcript, state: &mut FeedState) {
+    state.worked |= is_work(item);
     match text(item, "type") {
+        "commandExecution" if item["source"] == "userShell" => shell_note(item, log),
         "agentMessage" => {
             let whole = text(item, "text").trim();
             if !log.end_answer() && !whole.is_empty() {
@@ -78,6 +93,23 @@ fn completed(item: &Value, log: &mut Transcript) {
         "contextCompaction" => log.note("≈ Conversation compacted", Some(Tone::Grey), false),
         _ => finish_step(item, log),
     }
+}
+
+/// What a shell command typed by the user printed, under the line that shows the command.
+fn shell_note(item: &Value, log: &mut Transcript) {
+    let plain = crate::theme::strip_ansi(text(item, "aggregatedOutput")).replace('\t', "  ");
+    let clean: String = plain.chars().filter(|character| *character == '\n' || !character.is_control()).collect();
+    let rows: Vec<&str> = clean.trim_end().lines().map(str::trim_end).collect();
+    let mut shown: Vec<String> = rows.iter().take(SHELL_ROWS).map(|row| row.to_string()).collect();
+    if rows.len() > shown.len() {
+        shown.push(crate::outcome::more_lines(rows.len() - shown.len()));
+    }
+    let code = item["exitCode"].as_i64().unwrap_or(0);
+    if code != 0 {
+        shown.push(format!("Exit code {code}"));
+    }
+    let said = if shown.is_empty() { "no output".to_string() } else { shown.join("\n") };
+    log.note(&said, if code == 0 { None } else { Some(Tone::Bad) }, true);
 }
 
 /// How long an item took, in whole seconds.
@@ -191,8 +223,8 @@ fn end_turn(turn: &Value, log: &mut Transcript, state: &mut FeedState) {
     state.failed = false;
     let took = turn["durationMs"].as_u64().unwrap_or(log.now.saturating_sub(state.started));
     match text(turn, "status") {
-        "completed" => log.end(&state.word, took, state.tokens.saturating_sub(state.tokens_before)),
-        "interrupted" => log.stop(),
+        "completed" if state.worked => log.end(&state.word, took, state.tokens.saturating_sub(state.tokens_before)),
+        "completed" | "interrupted" => log.stop(),
         _ => fail_turn(turn, log, state),
     }
 }
