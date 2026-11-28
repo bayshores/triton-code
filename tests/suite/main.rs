@@ -4,12 +4,14 @@ mod ansi;
 mod args;
 mod config;
 mod engine;
+mod feed;
 mod markdown;
 mod modes;
 mod oneshot;
 mod paths;
 mod protocol;
 mod theme;
+mod transcript;
 mod width;
 mod words;
 
@@ -27,6 +29,17 @@ pub fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(unique);
     std::fs::create_dir_all(&dir).expect("a temporary folder");
     dir
+}
+
+/// The notices of a recorded conversation, as (method, params).
+pub fn recorded(name: &str) -> Vec<(String, Value)> {
+    let path = format!("{}/tests/fixtures/{name}.jsonl", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).expect("a recording");
+    let message = |line: &str| -> (String, Value) {
+        let message: Value = serde_json::from_str(line).expect("a message");
+        (message["method"].as_str().unwrap_or_default().to_string(), message["params"].clone())
+    };
+    text.lines().map(message).collect()
 }
 
 /// An engine that only records what it is sent.

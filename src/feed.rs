@@ -1,0 +1,209 @@
+//! What the engine reports, put into the conversation: answers, steps with
+//! their results, plans, and each turn's closing line.
+
+use serde_json::Value;
+
+use crate::theme::Tone;
+use crate::transcript::{Act, ChangeKind, FileChange, Outcome, Step, Transcript};
+
+/// What is known about the turn in progress.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FeedState {
+    /// The word for the closing line, e.g. "Surfed".
+    pub word: String,
+    /// The last turn failed.
+    pub failed: bool,
+    /// The id of the turn in progress, for interrupting it.
+    pub turn: Option<String>,
+    /// Tokens used by the whole conversation so far.
+    pub tokens: u64,
+    /// Tokens the last request filled, and how many the model can hold.
+    pub context: Option<(u64, u64)>,
+    tokens_before: u64,
+    started: u64,
+    problem: Option<String>,
+}
+
+fn text<'a>(value: &'a Value, name: &str) -> &'a str {
+    value[name].as_str().unwrap_or_default()
+}
+
+/// Put one notice from the engine into the conversation; unknown kinds are ignored.
+pub fn feed(method: &str, params: &Value, log: &mut Transcript, state: &mut FeedState) {
+    let item = &params["item"];
+    match method {
+        "turn/started" => start_turn(&params["turn"], log, state),
+        "item/started" => started(item, log),
+        "item/agentMessage/delta" => log.delta(text(params, "delta")),
+        "item/completed" => completed(item, log),
+        "thread/tokenUsage/updated" => count_tokens(&params["tokenUsage"], state),
+        "error" if params["willRetry"] != true => state.problem = Some(text(&params["error"], "message").to_string()),
+        "turn/completed" => end_turn(&params["turn"], log, state),
+        _ => {}
+    }
+}
+
+fn start_turn(turn: &Value, log: &Transcript, state: &mut FeedState) {
+    state.turn = turn["id"].as_str().map(str::to_string);
+    state.tokens_before = state.tokens;
+    state.started = log.now;
+    state.problem = None;
+}
+
+fn count_tokens(usage: &Value, state: &mut FeedState) {
+    state.tokens = usage["total"]["totalTokens"].as_u64().unwrap_or(state.tokens);
+    let filled = usage["last"]["totalTokens"].as_u64();
+    state.context = filled.zip(usage["modelContextWindow"].as_u64());
+}
+
+fn started(item: &Value, log: &mut Transcript) {
+    if item["type"] == "reasoning" {
+        return log.think();
+    }
+    if let Some(step) = step_of(item) {
+        log.call(step);
+    }
+}
+
+fn completed(item: &Value, log: &mut Transcript) {
+    match text(item, "type") {
+        "agentMessage" => {
+            let whole = text(item, "text").trim();
+            if !log.end_answer() && !whole.is_empty() {
+                log.answer(whole);
+            }
+        }
+        "reasoning" => log.thought(seconds(item), &thinking(item)),
+        "plan" => log.plan(text(item, "text")),
+        "contextCompaction" => log.note("≈ Conversation compacted", Some(Tone::Grey), false),
+        _ => finish_step(item, log),
+    }
+}
+
+/// How long an item took, in whole seconds.
+fn seconds(item: &Value) -> u64 {
+    let (from, to) = (item["startedAtMs"].as_u64(), item["completedAtMs"].as_u64());
+    from.zip(to).map_or(0, |(from, to)| (to.saturating_sub(from) + 500) / 1000)
+}
+
+fn thinking(item: &Value) -> String {
+    let parts = |name: &str| -> Vec<&str> { item[name].as_array().into_iter().flatten().filter_map(Value::as_str).collect() };
+    let content = parts("content");
+    if content.is_empty() { parts("summary").join("\n") } else { content.join("\n") }
+}
+
+/// A step's result goes to its step; a step that never announced itself is added first.
+fn finish_step(item: &Value, log: &mut Transcript) {
+    let Some(step) = step_of(item) else { return };
+    let (id, act) = (step.id.clone(), step.act.clone());
+    if !log.change(&id, |shown| shown.act = act) {
+        log.call(step);
+    }
+    let status = text(item, "status");
+    if status == "declined" {
+        return log.deny(&id);
+    }
+    let failed = status == "failed" || item["exitCode"].as_i64().is_some_and(|code| code != 0);
+    log.result(&id, Outcome { text: text(item, "aggregatedOutput").to_string(), failed });
+}
+
+/// The step an item stands for; `None` for items that are not steps, and for a
+/// command the user typed, which the session shows itself.
+fn step_of(item: &Value) -> Option<Step> {
+    let id = item["id"].as_str()?;
+    match text(item, "type") {
+        "commandExecution" if item["source"] != "userShell" => Some(command_step(id, item)),
+        "fileChange" => Some(Step::new(id, Act::Change(changes(item)), "")),
+        "mcpToolCall" => Some(Step::new(id, Act::Tool { name: format!("{}.{}", text(item, "server"), text(item, "tool")) }, "")),
+        "webSearch" => Some(Step::new(id, Act::Web { query: text(item, "query").to_string() }, "")),
+        _ => None,
+    }
+}
+
+/// A command is a look when the engine classified every part of it as reading,
+/// searching or listing; the first part names it.
+fn command_step(id: &str, item: &Value) -> Step {
+    let empty = Vec::new();
+    let actions = item["commandActions"].as_array().unwrap_or(&empty);
+    let looks: Vec<Act> = actions.iter().filter_map(look_of).collect();
+    let act = if !looks.is_empty() && looks.len() == actions.len() { looks[0].clone() } else { Act::Run };
+    let command = match actions.as_slice() {
+        [only] => text(only, "command").to_string(),
+        _ => unwrap_command(text(item, "command")),
+    };
+    Step::new(id, act, &command)
+}
+
+fn look_of(action: &Value) -> Option<Act> {
+    let path = text(action, "path").to_string();
+    match text(action, "type") {
+        "read" => Some(Act::Read { path }),
+        "search" => Some(Act::Search { query: text(action, "query").to_string(), path }),
+        "listFiles" => Some(Act::List { path }),
+        _ => None,
+    }
+}
+
+fn changes(item: &Value) -> Vec<FileChange> {
+    let change = |change: &Value| {
+        let kind = match text(&change["kind"], "type") {
+            "add" => ChangeKind::Add,
+            "delete" => ChangeKind::Delete,
+            _ => ChangeKind::Update,
+        };
+        FileChange { path: text(change, "path").to_string(), kind, diff: text(change, "diff").to_string() }
+    };
+    item["changes"].as_array().into_iter().flatten().map(change).collect()
+}
+
+/// The engine runs a command through a shell: `/bin/zsh -lc 'ls'` is shown as `ls`.
+pub fn unwrap_command(command: &str) -> String {
+    let Some((shell, script)) = command.split_once(" -lc ").or_else(|| command.split_once(" -c ")) else {
+        return command.to_string();
+    };
+    if shell.contains(' ') || !shell.ends_with("sh") {
+        return command.to_string();
+    }
+    let inner = |quote: char| script.strip_prefix(quote).and_then(|rest| rest.strip_suffix(quote));
+    if let Some(single) = inner('\'') {
+        return single.replace("'\"'\"'", "'").replace("'\\''", "'");
+    }
+    match inner('"') {
+        Some(double) => unescape(double),
+        None => script.to_string(),
+    }
+}
+
+/// Inside double quotes a backslash keeps the next character as it is.
+fn unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        let escapes = character == '\\' && characters.peek().is_some_and(|next| "\"\\$`".contains(*next));
+        out.push(if escapes { characters.next().unwrap_or(character) } else { character });
+    }
+    out
+}
+
+fn end_turn(turn: &Value, log: &mut Transcript, state: &mut FeedState) {
+    log.end_answer();
+    state.turn = None;
+    state.failed = false;
+    let took = turn["durationMs"].as_u64().unwrap_or(log.now.saturating_sub(state.started));
+    match text(turn, "status") {
+        "completed" => log.end(&state.word, took, state.tokens.saturating_sub(state.tokens_before)),
+        "interrupted" => log.stop(),
+        _ => fail_turn(turn, log, state),
+    }
+}
+
+/// The failure in red, and under it what the engine said.
+fn fail_turn(turn: &Value, log: &mut Transcript, state: &mut FeedState) {
+    state.failed = true;
+    log.stop();
+    log.note("[error]", Some(Tone::Bad), false);
+    let stated = turn["error"]["message"].as_str().map(str::to_string);
+    if let Some(reason) = stated.or(state.problem.take()) {
+        log.note(&reason, None, true);
+    }
+}
