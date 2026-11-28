@@ -28,6 +28,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - name: Install the Rust version named in rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
       - name: Format, lint, tests
         run: ./check.sh
       - name: Build the program
@@ -40,7 +42,11 @@ jobs:
           node npm/pack.mjs built
           cd npm/out && npm pack
       - name: Install it the way a person does
-        run: npm install -g ./npm/out/triton-code-*.tgz
+        run: |
+          npm config set prefix "$RUNNER_TEMP/npm-global"
+          echo "$RUNNER_TEMP/npm-global" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/npm-global/bin" >> "$GITHUB_PATH"
+          npm install -g ./npm/out/triton-code-*.tgz
       - name: Start it against a stand-in gateway
         run: |
           triton-code --version
@@ -48,6 +54,7 @@ jobs:
           sleep 2
           printf 'hi\n' | TRITONAI_API_KEY=made-up TRITON_BASE_URL=http://127.0.0.1:8089 TRITON_CODE_HOME="$RUNNER_TEMP/triton-home" triton-code --plain | tee started.txt
           grep -q "The gateway rejected" started.txt
+          kill %1
 
   oldest-rust:
     name: Builds with the oldest Rust the README names

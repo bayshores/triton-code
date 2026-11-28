@@ -37,6 +37,8 @@ jobs:
       - name: Tools for a Linux program that runs on any distribution
         if: startsWith(matrix.kind, 'linux')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Install the Rust version named in rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
       - run: rustup target add ${{ matrix.target }}
       - run: cargo build --release --target ${{ matrix.target }}
       - name: Keep the program
