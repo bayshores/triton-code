@@ -59,6 +59,8 @@ fn a_command_shows_its_first_rows_and_how_many_more_there_are() {
     let run = with_result(Step::new("1", Act::Run, "seq 5"), "1\n2\n3\n4\n5\n", false);
     assert_eq!(outcome_lines(&run, &SHOWN), ["1", "2", "3", "… 2 more lines"]);
     assert_eq!(outcome_lines(&run, &Shown { all: true, ..SHOWN }).len(), 5);
+    let padded = with_result(Step::new("5", Act::Run, "wc -l a"), "       3 a\n", false);
+    assert_eq!(outcome_lines(&padded, &SHOWN), ["3 a"]);
     let quiet = with_result(Step::new("2", Act::Run, "true"), "\n", false);
     assert_eq!(outcome_lines(&quiet, &SHOWN), ["no output"]);
     let failed = with_result(Step::new("3", Act::Run, "false"), "", true);

@@ -2,6 +2,7 @@
 
 mod ansi;
 mod args;
+mod clock;
 mod config;
 mod engine;
 mod feed;
@@ -10,6 +11,7 @@ mod modes;
 mod oneshot;
 mod outcome;
 mod paths;
+mod printer;
 mod protocol;
 mod rows;
 mod theme;

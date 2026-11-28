@@ -4,6 +4,7 @@
 
 pub mod ansi;
 pub mod args;
+pub mod clock;
 pub mod config;
 pub mod engine;
 pub mod env;
@@ -15,6 +16,7 @@ pub mod modes;
 pub mod oneshot;
 pub mod outcome;
 pub mod paths;
+pub mod printer;
 pub mod protocol;
 pub mod rows;
 pub mod table;

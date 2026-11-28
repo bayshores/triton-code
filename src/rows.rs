@@ -5,8 +5,9 @@ use crate::ansi::wrap_styled;
 use crate::look::{NAME, NOTICE, SENT, STEP_CLOSE, STEP_OPEN, WAVE};
 use crate::markdown::style_markdown;
 use crate::outcome::{DiffLine, Shown, clock, count, diff_lines, format_span, format_tokens, more_lines, outcome_lines, step_argument, step_name};
+use crate::table::is_table_row;
 use crate::theme::{Theme, Tone};
-use crate::transcript::{Act, BannerInfo, Entry, FileChange, Item, Note, PlanState, Quiet, Step, Thought, Work};
+use crate::transcript::{Act, Answer, BannerInfo, Entry, FileChange, Item, Note, PlanState, Quiet, Step, Thought, Work, is_settled};
 use crate::width::{clip_width, wrap_text};
 
 /// What drawing needs to know.
@@ -45,18 +46,43 @@ impl Ctx<'_> {
     }
 }
 
-/// The whole conversation: one empty row between items; a note that belongs to
-/// the item above follows it directly.
+/// The whole conversation as rows.
 pub fn layout_rows(entries: &[Entry], ctx: &Ctx) -> Vec<String> {
-    let mut rows = Vec::new();
-    for entry in entries {
-        let joined = matches!(&entry.item, Item::Note(note) if note.mark);
-        if !rows.is_empty() && !joined {
-            rows.push(String::new());
-        }
-        rows.extend(item_rows(&entry.item, ctx));
+    (0..entries.len()).flat_map(|index| spaced_rows(entries, index, ctx)).collect()
+}
+
+/// One item with the empty row above it; the first item has none, and neither
+/// has a note that belongs to the item above.
+pub fn spaced_rows(entries: &[Entry], index: usize, ctx: &Ctx) -> Vec<String> {
+    spaced(index, &entries[index].item, ctx)
+}
+
+fn spaced(index: usize, item: &Item, ctx: &Ctx) -> Vec<String> {
+    let joined = index == 0 || matches!(item, Item::Note(note) if note.mark);
+    let gap = if joined { None } else { Some(String::new()) };
+    gap.into_iter().chain(item_rows(item, ctx)).collect()
+}
+
+/// How many of an item's spaced rows will not change any more. An answer that
+/// is still streaming is final up to its last complete line; a table at its end
+/// is held back, because another row can change its column widths.
+pub fn stable_count(entries: &[Entry], index: usize, ctx: &Ctx) -> usize {
+    let item = &entries[index].item;
+    let Item::Answer(answer) = item else {
+        return if is_settled(item) || matches!(item, Item::Note(_)) { spaced(index, item, ctx).len() } else { 0 };
+    };
+    if answer.done {
+        return spaced(index, item, ctx).len();
     }
-    rows
+    let mut lines: Vec<&str> = answer.text[..answer.text.rfind('\n').map_or(0, |at| at + 1)].split('\n').collect();
+    while lines.last().is_some_and(|line| line.is_empty() || is_table_row(line)) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        return 0;
+    }
+    let whole = Item::Answer(Answer { text: lines.join("\n"), ..answer.clone() });
+    spaced(index, &whole, ctx).len()
 }
 
 /// One item as rows.
@@ -195,7 +221,8 @@ fn thought_rows(thought: &Thought, ctx: &Ctx) -> Vec<String> {
 pub fn work_summary(work: &Work) -> String {
     let steps: Vec<&Step> = work.steps.iter().filter_map(|quiet| if let Quiet::Step(step) = quiet { Some(step) } else { None }).collect();
     let with = |wanted: fn(&Act) -> bool| steps.iter().filter(|step| wanted(&step.act)).count();
-    let thought: u64 = work.steps.iter().filter_map(|quiet| if let Quiet::Thought(thought) = quiet { thought.seconds } else { None }).sum();
+    let thoughts: Vec<u64> = work.steps.iter().filter_map(|quiet| if let Quiet::Thought(thought) = quiet { thought.seconds } else { None }).collect();
+    let thought: u64 = thoughts.iter().sum();
     let failed = steps.iter().filter(|step| step.outcome.as_ref().is_some_and(|outcome| outcome.failed)).count();
     let parts = [
         (with(|act| matches!(act, Act::Read { .. })), "read", "file"),
@@ -203,7 +230,11 @@ pub fn work_summary(work: &Work) -> String {
         (with(|act| matches!(act, Act::List { .. })), "listed", "folder"),
         (with(|act| matches!(act, Act::Run)), "ran", "command"),
     ];
-    let mut said: Vec<String> = if thought > 0 { vec![format!("thought {thought}s")] } else { Vec::new() };
+    let mut said: Vec<String> = match (thoughts.is_empty(), thought) {
+        (true, _) => Vec::new(),
+        (false, 0) => vec!["thought".to_string()],
+        (false, _) => vec![format!("thought {thought}s")],
+    };
     said.extend(parts.iter().filter(|(number, ..)| *number > 0).map(|(number, verb, noun)| format!("{verb} {}", count(*number, noun))));
     if failed > 0 {
         said.push(format!("{failed} failed"));

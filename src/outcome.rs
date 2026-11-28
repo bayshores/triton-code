@@ -78,7 +78,10 @@ fn search_argument(query: &str, path: &str, shown: &Shown) -> String {
 /// The lines to show under a step that has a result; empty when it has none yet.
 pub fn outcome_lines(step: &Step, shown: &Shown) -> Vec<String> {
     let Some(outcome) = &step.outcome else { return Vec::new() };
-    let lines: Vec<&str> = if outcome.text.trim().is_empty() { Vec::new() } else { outcome.text.trim_end().lines().collect() };
+    let mut lines: Vec<&str> = if outcome.text.trim().is_empty() { Vec::new() } else { outcome.text.trim_end().lines().collect() };
+    if let [only] = lines.as_mut_slice() {
+        *only = only.trim_start();
+    }
     if outcome.failed {
         return if lines.is_empty() { vec!["failed".to_string()] } else { first_rows(&lines, shown) };
     }
