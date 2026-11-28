@@ -7,12 +7,12 @@ use serde_json::json;
 
 use super::{Effect, Sent, Session};
 use crate::args::Mode;
-use crate::commands::{Command, help_text, mode_from_name, parse_command, prompt_for};
+use crate::commands::{Command, mode_from_name, parse_command, prompt_for};
 use crate::config::read_settings;
 use crate::engine::engine_home;
 use crate::outcome::count;
 use crate::protocol::Link;
-use crate::report::{Status, config_text, export_name, export_text, instruction_files, last_answer, memory_text, permissions_text, status_text, usage_text};
+use crate::report::{Status, config_text, export_name, export_text, instruction_files, last_answer, memory_text, permissions_text, status_text};
 
 /// Commands that need the engine between turns.
 const BETWEEN_TURNS: [&str; 4] = ["compact", "init", "resume", "clear"];
@@ -26,7 +26,7 @@ impl Session {
             return self.say(&format!("/{} works between turns. Press esc to stop this one first.", command.name));
         }
         match command.name.as_str() {
-            "help" => self.say(&help_text()),
+            "help" => self.help_command(),
             "status" | "usage" | "config" | "memory" | "permissions" => self.report(&command.name),
             "mode" => self.mode_command(&command.arg),
             "model" => self.model_command(&command.arg),
@@ -35,6 +35,8 @@ impl Session {
             "mcp" => self.mcp_command(link, &command.arg),
             "plugins" | "plugin" => self.plugins_command(link, &command.arg),
             "hooks" => self.hooks_command(link, &command.arg),
+            "agents" => self.agents_command(),
+            "agent" => self.agent_usage(),
             "copy" => self.copy_command(),
             "export" => self.export_command(&command.arg),
             "tui" => self.tui_command(&command.arg),
@@ -58,7 +60,7 @@ impl Session {
             }
             "resume" => self.resume_command(link, &command.arg),
             "clear" => self.clear_command(link),
-            name => self.say(&format!("unknown command: /{name} (try /help)")),
+            name => self.unknown_command(name),
         }
     }
 
@@ -73,8 +75,9 @@ impl Session {
                 cwd: &cwd,
                 home: &home,
                 thread: self.thread.as_deref(),
+                engine: self.engine.as_deref(),
             }),
-            "usage" => usage_text(self.feed.tokens, self.feed.context),
+            "usage" => self.usage(),
             "config" => config_text(&config.home, &read_settings(&config.home)),
             "memory" => memory_text(&instruction_files(&engine_home(&config), Path::new(&cwd)), Path::new(&cwd)),
             _ => permissions_text(self.mode),
@@ -194,6 +197,8 @@ impl Session {
 
     /// /clear: a new conversation; the old one leaves the screen.
     fn clear_command(&mut self, link: &mut dyn Link) {
+        self.halt_runs(link, true);
+        self.forget_runs();
         self.start_over();
         self.fresh(link);
         self.note("Fresh conversation started.");

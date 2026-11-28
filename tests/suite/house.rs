@@ -77,4 +77,6 @@ fn the_npm_package_names_the_engine_version_the_readme_names() {
     let manifest = read("npm/package.json");
     let version = manifest.split("\"@openai/codex\": \"").nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
     assert!(!version.is_empty() && read("README.md").contains(&format!("codex-cli {version}")), "README and npm/package.json name different engine versions");
+    assert_eq!(version, triton_code::protocol::TESTED_ENGINE, "the program and npm/package.json name different engine versions");
+    assert!(read("README.md").contains(triton_code::report::INSTALL), "the program and the README give different install commands");
 }

@@ -3,9 +3,11 @@
 //! tested with a link that only records what it is sent.
 
 mod asks;
+mod custom;
 mod events;
 mod extend;
 mod fill;
+mod helpers;
 mod hooked;
 mod login;
 mod slash;
@@ -16,6 +18,7 @@ use serde_json::json;
 
 use crate::args::Mode;
 use crate::config::{Config, Settings, write_settings};
+use crate::custom::Customs;
 use crate::feed::FeedState;
 use crate::modes::next_mode;
 use crate::protocol::{Link, thread_start, turn_start};
@@ -66,6 +69,8 @@ pub(crate) enum Sent {
     Skills,
     /// A step of `/mcp` or `/plugins`.
     Extend(extend::Step),
+    /// A request made for the helper agent shown by `step`: the one that opens its conversation, or (`turn`) one about its turn.
+    Helper { step: String, turn: bool },
     /// Anything else; the words name it when it fails.
     Other(&'static str),
 }
@@ -125,6 +130,9 @@ pub struct Session {
     pub(crate) stopping: bool,
     pub(crate) failed_servers: Vec<String>,
     pub(crate) logging_out: bool,
+    pub(crate) customs: Customs,
+    pub(crate) help: helpers::Helping,
+    pub(crate) engine: Option<String>,
 }
 
 /// The command in a shell line ("" for a bare "!"), or `None` when the line is not one.
@@ -139,11 +147,9 @@ impl Session {
         log.model = setup.config.model.clone();
         let word = pick_word(&setup.words, 0.0).clone();
         let (mode, model) = (setup.config.mode, setup.config.model.clone());
-        let (waiting, asks, sent) = (VecDeque::new(), VecDeque::new(), HashMap::new());
-        let feed = FeedState::default();
         Session {
             log,
-            feed,
+            feed: FeedState::default(),
             mode,
             model,
             busy: false,
@@ -154,15 +160,18 @@ impl Session {
             effects: Vec::new(),
             setup,
             thread: None,
-            waiting,
-            asks,
-            sent,
+            waiting: VecDeque::new(),
+            asks: VecDeque::new(),
+            sent: HashMap::new(),
             listed: Vec::new(),
             plan: String::new(),
             plan_fresh: false,
             stopping: false,
             failed_servers: Vec::new(),
             logging_out: false,
+            customs: Customs::default(),
+            help: helpers::Helping::default(),
+            engine: None,
         }
     }
 
@@ -171,6 +180,7 @@ impl Session {
     pub fn open(&mut self, link: &mut dyn Link, version: &str, resume: Option<&str>, newest: bool) {
         let folder = crate::paths::display_path(&self.setup.cwd, None, &self.setup.home);
         self.log.banner(BannerInfo { version: version.to_string(), model: self.model.clone(), folder });
+        self.load_customs();
         let listing = link.request("skills/list", json!({ "cwds": [self.setup.cwd] }));
         self.sent.insert(listing, Sent::Skills);
         match resume {
@@ -184,7 +194,14 @@ impl Session {
     }
 
     pub(crate) fn fresh(&mut self, link: &mut dyn Link) {
-        let asked = link.request("thread/start", thread_start(&self.setup.cwd, self.mode, INSTRUCTIONS));
+        let mut params = thread_start(&self.setup.cwd, self.mode, INSTRUCTIONS);
+        // With helper agents, the agent gets a tool to start one, unless the engine refused it before.
+        let tool = self.helper_tool().filter(|_| !self.help.refused);
+        self.help.tool = tool.is_some();
+        if let Some(tool) = tool {
+            params["dynamicTools"] = json!([tool]);
+        }
+        let asked = link.request("thread/start", params);
         self.sent.insert(asked, Sent::Open { resumed: false });
     }
 
@@ -198,7 +215,8 @@ impl Session {
         if self.asks.is_empty() { self.route(link, line) } else { self.answer_line(link, line) }
     }
 
-    /// Send a line where it belongs: a shell line, a slash command, or a message.
+    /// Send a line where it belongs: a shell line, a slash command, or a message
+    /// (a plugin's slash command is a message).
     pub(crate) fn route(&mut self, link: &mut dyn Link, line: &str) {
         let text = line.trim();
         match shell_command(line).filter(|_| self.setup.live) {
@@ -207,9 +225,9 @@ impl Session {
             Some(_) if self.must_wait() => self.waiting.push_back(line.to_string()),
             Some(command) => self.shell_line(link, text, command),
             None if self.holds(text) => self.waiting.push_back(line.to_string()),
-            None if text.starts_with('/') => self.slash(link, text),
+            None if text.starts_with('/') && !self.sends(text) => self.slash(link, text),
             None if self.must_wait() => self.waiting.push_back(line.to_string()),
-            None => self.send(link, text, text),
+            None => self.message(link, text),
         }
     }
 
@@ -246,7 +264,8 @@ impl Session {
         let Some(thread) = self.thread.clone() else { return };
         self.word = pick_word(&self.setup.words, (self.log.now % 1_000) as f64 / 1_000.0).clone();
         self.feed.word = self.word.done.clone();
-        let mut params = turn_start(&thread, text, self.mode, &self.model);
+        let whole = self.with_reports(text);
+        let mut params = turn_start(&thread, &whole, self.mode, &self.model);
         let named = text.strip_prefix('$').and_then(|rest| rest.split_whitespace().next());
         if let Some(skill) = named.and_then(|name| self.skills.iter().find(|skill| skill.name == name)) {
             let input = json!({ "type": "skill", "name": skill.name, "path": skill.path });
@@ -275,14 +294,15 @@ impl Session {
     }
 
     /// Escape or Ctrl+C: refuse the question being asked, or stop the running
-    /// turn. False when there was nothing to stop.
+    /// turn and the helper agents. False when there was nothing to stop.
     pub fn stop(&mut self, link: &mut dyn Link) -> bool {
         if !self.asks.is_empty() {
             self.refuse(link);
             return true;
         }
+        let helpers = self.halt_runs(link, true);
         let running = self.thread.clone().zip(self.feed.turn.clone()).filter(|_| self.busy);
-        let Some((thread, turn)) = running else { return self.busy };
+        let Some((thread, turn)) = running else { return self.busy || helpers };
         let asked = link.request("turn/interrupt", json!({ "threadId": thread, "turnId": turn }));
         self.sent.insert(asked, Sent::Other("Stopping the turn"));
         self.stopping = true;

@@ -200,7 +200,8 @@ fn state_lines(step: &Step, shown: &Shown, now: u64) -> Vec<String> {
         return vec!["stopped".to_string()];
     }
     let seconds = now.saturating_sub(step.since) / 1_000;
-    vec![if seconds == 0 { "running…".to_string() } else { format!("running… {seconds}s") }]
+    let running = if seconds == 0 { "running…".to_string() } else { format!("running… {seconds}s") };
+    vec![if step.progress.is_empty() { running } else { format!("{running} · {}", step.progress) }]
 }
 
 /// The lines of a change that worked: numbered, put-in rows green, taken-out rows red.

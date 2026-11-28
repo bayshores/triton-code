@@ -41,6 +41,7 @@ pub fn step_name(act: &Act) -> &'static str {
         Act::Change(files) => change_name(files),
         Act::Tool { .. } => "Tool",
         Act::Web { .. } => "Web",
+        Act::Agent { .. } => "Agent",
     }
 }
 
@@ -66,6 +67,7 @@ pub fn step_argument(step: &Step, shown: &Shown) -> String {
         },
         Act::Tool { name } => line(name),
         Act::Web { query } => line(query),
+        Act::Agent { name } => line(&format!("{name}: {}", step.command)),
         _ => line(&step.command),
     }
 }

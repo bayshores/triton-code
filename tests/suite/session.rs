@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use triton_code::args::Mode;
 use triton_code::config::Config;
-use triton_code::protocol::Incoming;
+use triton_code::protocol::{Incoming, TESTED_ENGINE};
 use triton_code::rows::{Ctx, layout_rows};
 use triton_code::session::{Effect, Session, Setup, shell_command};
 use triton_code::theme::PLAIN;
@@ -370,4 +370,23 @@ fn an_engine_that_stops_ends_the_session() {
     assert!(session.done && !session.busy);
     assert!(matches!(session.effects.last(), Some(Effect::Quit(_))));
     assert!(said(&session).contains("The engine failed"));
+}
+
+#[test]
+fn an_engine_that_is_not_the_tested_version_is_said_once_with_how_to_get_the_tested_one() {
+    let (mut session, mut link) = open("session-engine", Mode::Supervised);
+    let greeting = |version: &str| Incoming::Answer { id: 99, outcome: Ok(json!({ "userAgent": format!("triton-code/{version} (Mac OS 15; arm64) x") })) };
+    session.incoming(&mut link, greeting(TESTED_ENGINE));
+    assert!(!said(&session).contains("was tested with"), "{}", said(&session));
+    session.line(&mut link, "/status");
+    assert!(said(&session).contains(&format!("engine:       Codex {TESTED_ENGINE}")), "{}", said(&session));
+    session.incoming(&mut link, greeting("0.200.1"));
+    let text = said(&session);
+    assert!(text.contains(&format!("This is Codex 0.200.1. Triton Code was tested with {TESTED_ENGINE}.")), "{text}");
+    assert!(text.contains("npm install -g") && text.contains("https://github.com/bayshores/triton-code/releases/latest/download/triton-code.tgz"), "{text}");
+    assert_eq!(text.matches("was tested with").count(), 1);
+    session.incoming(&mut link, greeting("0.200.1"));
+    assert_eq!(said(&session).matches("was tested with").count(), 1);
+    session.line(&mut link, "/status");
+    assert!(said(&session).contains(&format!("engine:       Codex 0.200.1 (tested with {TESTED_ENGINE})")), "{}", said(&session));
 }

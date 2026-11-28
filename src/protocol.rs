@@ -91,6 +91,16 @@ pub fn notice_line(method: &str) -> String {
     json!({ "method": method }).to_string()
 }
 
+/// The version of the Codex engine Triton Code is tested with. The npm package brings exactly this one.
+pub const TESTED_ENGINE: &str = "0.169.0";
+
+/// The engine's version, from its answer to the first request: it stands after the caller's name, as in `triton-code/0.169.0 (...)`.
+pub fn engine_version(greeting: &Value) -> Option<String> {
+    let agent = greeting["userAgent"].as_str()?;
+    let version = agent.split_whitespace().next()?.split_once('/')?.1;
+    Some(version.to_string()).filter(|version| version.starts_with(|first: char| first.is_ascii_digit()))
+}
+
 /// The first request: who is calling. The experimental part of the protocol
 /// carries plan mode and the question dialog.
 pub fn initialize_params(version: &str) -> Value {

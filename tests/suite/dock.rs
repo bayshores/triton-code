@@ -109,6 +109,10 @@ fn a_slash_opens_the_commands_and_a_dollar_sign_the_skills() {
         MenuItem { name: "$tide-word".to_string(), about: "Gives the tide word.".to_string() },
     ];
     assert_eq!(names("$ti", &skills), ["$tide-word", "$retide"]);
+    // A plugin's commands are offered after a slash with Triton Code's own, and never after a dollar sign.
+    let extra = [MenuItem { name: "/model-card".to_string(), about: "Write a model card (plugin kit)".to_string() }, skills[0].clone()];
+    assert_eq!(names("/mode", &extra), ["/mode", "/model", "/model-card"]);
+    assert_eq!(names("$", &extra), ["$retide"]);
     let line = chars("/mo");
     let made = dock(&DockState { menu: 1, ..typed(&line) });
     assert_eq!(
@@ -125,9 +129,9 @@ fn a_long_list_shows_a_window_that_follows_the_chosen_row() {
     let line = chars("/");
     let top = dock(&typed(&line));
     assert_eq!(top.list.map(|list| (list.start, list.count)), Some((0, 6)));
-    assert_eq!(top.lines[7], "    15 more · ↑↓ to move, or keep typing");
-    let down = dock(&DockState { menu: 12, ..typed(&line) });
-    assert_eq!(down.list.map(|list| (list.start, list.count)), Some((7, 6)));
+    assert_eq!(top.lines[7], "    17 more · ↑↓ to move, or keep typing");
+    let down = dock(&DockState { menu: 14, ..typed(&line) });
+    assert_eq!(down.list.map(|list| (list.start, list.count)), Some((9, 6)));
     assert!(down.lines[6].starts_with("  ▸ /config"));
 }
 

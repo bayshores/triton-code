@@ -103,3 +103,10 @@ fn the_clock_is_local_and_twelve_hour() {
     assert_eq!(clock(0, 0), "12:00 AM");
     assert_eq!(clock(12 * 3_600_000, 0), "12:00 PM");
 }
+
+#[test]
+fn a_helper_agent_s_step_names_the_helper_and_its_task() {
+    let step = Step::new("h1", Act::Agent { name: "code-explorer".to_string() }, "map the\ncode");
+    let shown = Shown { cwd: None, home: "/home/x", room: 60, all: false };
+    assert_eq!((step_name(&step.act), step_argument(&step, &shown)), ("Agent", "code-explorer: map the code".to_string()));
+}

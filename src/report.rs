@@ -7,6 +7,7 @@ use crate::args::{MODES, Mode};
 use crate::clock::civil_time;
 use crate::config::Settings;
 use crate::outcome::format_tokens;
+use crate::protocol::TESTED_ENGINE;
 use crate::rows::{Ctx, layout_rows};
 use crate::theme::PLAIN;
 use crate::transcript::{Entry, Item};
@@ -32,6 +33,26 @@ pub struct Status<'a> {
     pub home: &'a str,
     /// The engine's id for the conversation, once it has one.
     pub thread: Option<&'a str>,
+    /// The engine's version, once it has said it.
+    pub engine: Option<&'a str>,
+}
+
+/// The command that installs Triton Code with the engine it is tested with. The README gives the same one.
+pub const INSTALL: &str = "npm install -g https://github.com/bayshores/triton-code/releases/latest/download/triton-code.tgz";
+
+/// The engine's version, and the tested one when it is another.
+fn engine_text(engine: Option<&str>) -> String {
+    match engine {
+        None => "not known yet".to_string(),
+        Some(version) if version == TESTED_ENGINE => format!("Codex {version}"),
+        Some(version) => format!("Codex {version} (tested with {TESTED_ENGINE})"),
+    }
+}
+
+/// What is said at the start when the engine is not the tested version; nothing when it is.
+pub fn engine_note(version: &str) -> Option<String> {
+    let how = "Install Triton Code with npm to get its own tested engine:";
+    (version != TESTED_ENGINE).then(|| format!("This is Codex {version}. Triton Code was tested with {TESTED_ENGINE}. {how}\n{INSTALL}"))
 }
 
 /// /status: what this session runs with.
@@ -43,17 +64,22 @@ pub fn status_text(status: &Status) -> String {
         ("folder", status.cwd.to_string()),
         ("home", status.home.to_string()),
         ("conversation", status.thread.unwrap_or("not started yet").to_string()),
+        ("engine", engine_text(status.engine)),
     ])
 }
 
 /// /usage: the tokens used so far, and how full the conversation is.
 /// `context` is what the last request filled and how much the model can hold.
-pub fn usage_text(tokens: u64, context: Option<(u64, u64)>) -> String {
+pub fn usage_text(tokens: u64, context: Option<(u64, u64)>, helpers: u64) -> String {
     let full = match context {
         Some((filled, holds)) if holds > 0 => format!("{}% full ({} of {} tokens)", filled * 100 / holds, format_tokens(filled), format_tokens(holds)),
         _ => "not known yet".to_string(),
     };
-    table(&[("tokens used", format_tokens(tokens)), ("conversation", full), ("cost", "the gateway does not report one".to_string())])
+    let mut rows = vec![("tokens used", format_tokens(tokens)), ("conversation", full), ("cost", "the gateway does not report one".to_string())];
+    if helpers > 0 {
+        rows.insert(1, ("helper agents", format!("{} more, in conversations of their own", format_tokens(helpers))));
+    }
+    table(&rows)
 }
 
 /// /config: the settings file, what it holds, and the command that changes each value.

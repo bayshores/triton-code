@@ -60,6 +60,11 @@ pub enum Act {
         /// What is searched for.
         query: String,
     },
+    /// A helper agent at work on a task; the task is the step's `command`.
+    Agent {
+        /// The helper's name.
+        name: String,
+    },
 }
 
 impl Act {
@@ -99,13 +104,15 @@ pub struct Step {
     pub denied: bool,
     /// The user is being asked whether it may run.
     pub asking: bool,
+    /// How far it is while it runs, when it can say: "4 steps".
+    pub progress: String,
 }
 
 impl Step {
     /// A step that has just started.
     pub fn new(id: &str, act: Act, command: &str) -> Step {
         let (id, command) = (id.to_string(), command.to_string());
-        Step { id, act, command, outcome: None, open: false, since: 0, dead: false, denied: false, asking: false }
+        Step { id, act, command, outcome: None, open: false, since: 0, dead: false, denied: false, asking: false, progress: String::new() }
     }
 }
 

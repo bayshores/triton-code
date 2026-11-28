@@ -101,10 +101,11 @@ the terminal's own scrollback instead; `/tui fullscreen` switches back.
 ## MCP servers, plugins and hooks
 
 An MCP server is a program, or an address on the web, that gives the agent
-more tools. A plugin is a package of skills, MCP servers and hooks. A hook is
-a command that a plugin runs by itself at a certain moment, for example each
-time you send a message. A marketplace is a folder or a Git repository that
-lists plugins.
+more tools. A plugin is a package of skills, MCP servers, hooks, slash
+commands and helper agents. A hook is a command that a plugin runs by itself
+at a certain moment, for example each time you send a message. A helper agent
+does one task in a conversation of its own and reports back. A marketplace is
+a folder or a Git repository that lists plugins.
 
 | Command | What it does |
 |---|---|
@@ -121,6 +122,8 @@ lists plugins.
 | `/hooks` | list the hooks, each with its number |
 | `/hooks trust <number>` | let a hook run |
 | `/hooks untrust <number>` | stop it again |
+| `/agents` | list the helper agents your plugins bring |
+| `/agent <name> <task>` | run a helper agent on one task |
 
 - **Secrets stay in your environment.** `/mcp add docs --env DOCS_KEY node server.js`
   hands the program your variable `DOCS_KEY`; `--token-env NAME` before an
@@ -145,11 +148,29 @@ lists plugins.
   changed after you trusted it stops until you trust it again.
 - **Both plugin formats load.** Marketplaces written for Codex
   (`.agents/plugins/marketplace.json`) and for Claude Code
-  (`.claude-plugin/marketplace.json`) both work. From a plugin, its skills,
-  its MCP servers and its hooks are used.
-- **Not read: a Claude Code plugin's `commands/` and `agents/` folders.** The
-  engine does not load them, so such a plugin's slash commands and helper
-  agents are missing here. Its skills, MCP servers and hooks work.
+  (`.claude-plugin/marketplace.json`) both work.
+- **A plugin's slash commands work.** A file in a plugin's `commands/` folder
+  becomes a command: `commands/commit.md` is `/commit`. It is listed when you
+  type `/` and in `/help`, with its plugin's name. When two plugins, or a
+  plugin and Triton Code, use the same name, type `/plugin:name`. The file's
+  text is sent to the agent, with what you typed after the command put in
+  where the file says `$ARGUMENTS` (or `$1` to `$9`), or added at the end.
+- **A command's shell lines are not run behind your back.** Where a command
+  file has a shell command written as `` !`git status` ``, the agent is told to
+  run it first. It does so under the rules of the mode you are in, so in
+  `supervised` mode a command that changes something asks first.
+- **A plugin's helper agents work.** A file in a plugin's `agents/` folder is
+  a helper agent. `/agent <name> <task>` runs one; the agent can also start
+  one itself. A helper works in a conversation of its own, in the same folder
+  and the same mode, and shows as one step that counts what it does. A
+  question it has for you names it. `esc` stops it. Its report is shown and
+  goes to the agent. At most three helpers work at once; a helper cannot
+  start helpers. `/usage` counts their tokens on a line of its own.
+- **Not carried over from a plugin's files.** A command's `allowed-tools` and
+  `model` lines and a helper agent's `tools` and `model` lines: the mode and
+  `/model` decide instead. A file named with `@` in a command is not put in;
+  the agent reads it itself. With `-p` (one turn, then exit) a plugin's
+  commands and helper agents are not available.
 
 ## Settings and files
 
@@ -178,9 +199,12 @@ conversation; `/init` asks it to write one.
   Diego's permission. This is a personal project, not a university product.
 - **Your data.** Everything the agent reads is sent to the TritonAI gateway.
   Follow UC San Diego's rules for it; never give it Protection Level 4 data.
-- **The engine's interface is experimental.** Codex marks `codex app-server`
-  as experimental, so a Codex update can break Triton Code. The tested version
-  is named above.
+- **Codex updates do not reach it.** Installed with npm, Triton Code brings
+  its own Codex engine (`codex-cli 0.169.0`) and uses only that one, so
+  updating your own Codex changes nothing. A newer engine arrives only with a
+  new Triton Code release, after it was tested. Built from source, it uses the
+  `codex` on your `PATH`; when that is another version, it says so in one line
+  at the start, and `/status` shows the engine's version.
 - **Skills.** The engine also loads skills from `~/.agents/skills` if you have
   that folder; their names and descriptions are sent to the model.
 - **Plugins are other people's programs.** A plugin's MCP servers run on your

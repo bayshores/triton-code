@@ -2,7 +2,7 @@
 
 use serde_json::json;
 use triton_code::args::Mode;
-use triton_code::protocol::{Incoming, parse_incoming, refusal, reply_line, request_line, thread_start, turn_start};
+use triton_code::protocol::{Incoming, engine_version, parse_incoming, refusal, reply_line, request_line, thread_start, turn_start};
 
 #[test]
 fn a_line_with_a_method_and_an_id_is_the_engine_asking() {
@@ -70,4 +70,12 @@ fn each_kind_of_question_is_refused_in_its_own_terms() {
     assert_eq!(refusal("item/commandExecution/requestApproval"), json!({ "decision": "decline" }));
     assert_eq!(refusal("item/tool/requestUserInput"), json!({ "answers": {} }));
     assert_eq!(refusal("mcpServer/elicitation/request"), json!({ "action": "decline" }));
+}
+
+#[test]
+fn the_engine_s_version_is_read_from_its_first_answer() {
+    let greeting = json!({ "userAgent": "triton-code/0.169.0 (Mac OS 15.5.0; arm64) term/1.0 (triton-code; 0.3.0)", "platformOs": "macos" });
+    assert_eq!(engine_version(&greeting), Some("0.169.0".to_string()));
+    assert_eq!(engine_version(&json!({ "userAgent": "odd" })), None);
+    assert_eq!(engine_version(&json!({ "thread": { "id": "t1" } })), None);
 }

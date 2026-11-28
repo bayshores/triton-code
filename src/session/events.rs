@@ -5,7 +5,8 @@ use serde_json::Value;
 use super::{Sent, Session, Skill};
 use crate::args::Mode;
 use crate::feed::feed;
-use crate::protocol::{Incoming, Link};
+use crate::protocol::{Incoming, Link, engine_version};
+use crate::report::engine_note;
 
 fn text<'a>(value: &'a Value, name: &str) -> &'a str {
     value[name].as_str().unwrap_or_default()
@@ -25,6 +26,7 @@ impl Session {
     fn engine_gone(&mut self) {
         self.busy = false;
         self.asks.clear();
+        self.forget_runs();
         self.log.stop();
         self.fail("The engine", "It stopped. Start triton-code again; --continue picks this conversation up.");
         self.quit();
@@ -32,35 +34,63 @@ impl Session {
 
     /// The answer to a request Triton sent.
     fn answered(&mut self, link: &mut dyn Link, id: u64, outcome: Result<Value, String>) {
-        let Some(sent) = self.sent.remove(&id) else { return };
+        let Some(sent) = self.sent.remove(&id) else { return self.greeted(outcome.as_ref().ok()) };
         match (sent, outcome) {
-            (Sent::Open { resumed }, Ok(result)) => self.opened(link, &result, resumed),
-            (Sent::Newest, Ok(result)) => match result["data"][0]["id"].as_str() {
+            (Sent::Extend(step), outcome) => self.extended(link, step, outcome),
+            (Sent::Helper { step, turn }, outcome) => self.helper_answered(link, &step, turn, outcome),
+            (sent, Ok(result)) => self.succeeded(link, sent, &result),
+            (sent, Err(reason)) => self.refused_request(link, sent, &reason),
+        }
+    }
+
+    /// An answer to a request the session did not send: the engine's answer to the greeting names its version.
+    /// One that is not the tested version is said, once.
+    fn greeted(&mut self, answer: Option<&Value>) {
+        let Some(version) = answer.and_then(engine_version) else { return };
+        if self.engine.as_deref() != Some(version.as_str()) {
+            if let Some(note) = engine_note(&version) {
+                self.note(&note);
+            }
+        }
+        self.engine = Some(version);
+    }
+
+    /// The engine did what was asked.
+    fn succeeded(&mut self, link: &mut dyn Link, sent: Sent, result: &Value) {
+        match sent {
+            Sent::Open { resumed } => self.opened(link, result, resumed),
+            Sent::Newest => match result["data"][0]["id"].as_str() {
                 Some(id) => self.resume(link, id),
                 None => self.fresh(link),
             },
-            (Sent::Threads, Ok(result)) => {
-                self.threads_listed(&result);
+            Sent::Threads => {
+                self.threads_listed(result);
                 self.release(link);
             }
-            (Sent::Skills, Ok(result)) => self.skills = skills_from(&result),
-            (Sent::Extend(step), outcome) => self.extended(link, step, outcome),
-            (Sent::Other(_), Ok(_)) => {}
-            (Sent::Skills, Err(_)) => {}
-            (Sent::Open { resumed: true }, Err(reason)) => {
-                self.fail("Resuming the conversation", &reason);
+            Sent::Skills => self.skills = skills_from(result),
+            Sent::Extend(_) | Sent::Helper { .. } | Sent::Other(_) => {}
+        }
+    }
+
+    /// The engine refused what was asked.
+    fn refused_request(&mut self, link: &mut dyn Link, sent: Sent, reason: &str) {
+        match sent {
+            Sent::Skills | Sent::Extend(_) | Sent::Helper { .. } => {}
+            Sent::Open { resumed: true } => {
+                self.fail("Resuming the conversation", reason);
                 self.note("A fresh conversation is started instead.");
                 self.fresh(link);
             }
-            (Sent::Newest | Sent::Open { .. }, Err(reason)) => {
-                self.fail("Opening the conversation", &reason);
+            Sent::Open { resumed: false } if self.help.tool => self.without_tool(link),
+            Sent::Newest | Sent::Open { .. } => {
+                self.fail("Opening the conversation", reason);
                 self.quit();
             }
-            (Sent::Threads, Err(reason)) => {
-                self.fail("Listing the conversations", &reason);
+            Sent::Threads => {
+                self.fail("Listing the conversations", reason);
                 self.release(link);
             }
-            (Sent::Other(what), Err(reason)) => self.request_failed(link, what, &reason),
+            Sent::Other(what) => self.request_failed(link, what, reason),
         }
     }
 
@@ -112,6 +142,12 @@ impl Session {
 
     /// The engine reports something and does not wait.
     fn noticed(&mut self, link: &mut dyn Link, method: &str, params: &Value) {
+        if let Some(index) = self.run_of(params) {
+            return self.helper_noticed(link, index, method, params);
+        }
+        if self.is_gone(params) {
+            return;
+        }
         feed(method, params, &mut self.log, &mut self.feed);
         let item = &params["item"];
         match method {
@@ -136,6 +172,7 @@ impl Session {
         }
         (self.busy, self.shell) = (false, false);
         self.asks.clear();
+        self.halt_runs(link, false);
         if self.feed.failed {
             let reason = self.last_note();
             let config = &self.setup.config;

@@ -214,6 +214,7 @@ impl Session {
     /// Plugins changed: say so, then have the engine load the servers and the skills again.
     fn plugins_changed(&mut self, link: &mut dyn Link, done: &str) {
         self.say(done);
+        self.customs_changed();
         let loading = link.request("config/mcpServer/reload", json!({}));
         self.sent.insert(loading, Sent::Other("Loading the MCP servers"));
         let listing = link.request("skills/list", json!({ "cwds": [self.setup.cwd], "forceReload": true }));

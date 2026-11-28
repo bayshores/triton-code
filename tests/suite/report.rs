@@ -3,6 +3,7 @@
 use serde_json::json;
 use triton_code::args::Mode;
 use triton_code::clock::civil_time;
+use triton_code::protocol::TESTED_ENGINE;
 use triton_code::report::{
     Status, config_text, export_name, export_text, find_project_root, instruction_files, last_answer, memory_text, permissions_text, status_text, usage_text,
 };
@@ -12,17 +13,22 @@ use crate::temp_dir;
 
 #[test]
 fn status_lines_up_its_values() {
-    let status = Status { model: "api-glm-5.3", mode: "auto", base_url: "https://gateway/v1", cwd: "/work", home: "/home/x/.triton-code", thread: None };
+    let status =
+        Status { model: "api-glm-5.3", mode: "auto", base_url: "https://gateway/v1", cwd: "/work", home: "/home/x/.triton-code", thread: None, engine: None };
     let text = status_text(&status);
     assert!(text.starts_with("model:        api-glm-5.3\nmode:         auto\ngateway:      https://gateway/v1\n"));
-    assert!(text.ends_with("conversation: not started yet"));
+    assert!(text.ends_with("conversation: not started yet\nengine:       not known yet"));
+    let newer = status_text(&Status { engine: Some("0.200.1"), ..status });
+    assert!(newer.ends_with(&format!("engine:       Codex 0.200.1 (tested with {TESTED_ENGINE})")), "{newer}");
 }
 
 #[test]
 fn usage_gives_tokens_and_how_full_the_conversation_is_and_says_there_is_no_cost() {
-    let text = usage_text(52_000, Some((11_860, 258_400)));
+    let text = usage_text(52_000, Some((11_860, 258_400)), 0);
     assert_eq!(text, "tokens used:  52.0k\nconversation: 4% full (11.9k of 258.4k tokens)\ncost:         the gateway does not report one");
-    assert!(usage_text(0, None).contains("conversation: not known yet"));
+    assert!(usage_text(0, None, 0).contains("conversation: not known yet"));
+    assert!(!text.contains("helper agents"));
+    assert!(usage_text(52_000, None, 1_234).contains("helper agents: 1.2k more, in conversations of their own"));
 }
 
 #[test]

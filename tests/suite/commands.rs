@@ -1,7 +1,7 @@
 //! Slash commands.
 
 use triton_code::args::Mode;
-use triton_code::commands::{Command, command_list, help_text, is_command, mode_from_name, parse_command, prompt_for};
+use triton_code::commands::{Command, command_list, help_line, help_text, is_builtin, is_command, mode_from_name, parse_command, prompt_for};
 
 #[test]
 fn a_slash_line_is_a_name_in_small_letters_and_a_trimmed_argument() {
@@ -40,4 +40,12 @@ fn init_becomes_a_request_to_the_agent_with_what_was_typed_after_it() {
     let extra = prompt_for(&parse_command("/init focus on tests").expect("a command")).expect("a request");
     assert!(extra.ends_with("\n\nfocus on tests"));
     assert_eq!(prompt_for(&parse_command("/status").expect("a command")), None);
+}
+
+#[test]
+fn a_plugin_cannot_take_the_name_of_a_command_of_triton_code() {
+    assert!(is_builtin("help") && is_builtin("agent") && is_builtin("plugin"));
+    assert!(!is_builtin("commit") && !is_builtin("Help"));
+    assert_eq!(help_line("/commit [message]", "Create a commit"), "/commit [message] create a commit");
+    assert_eq!(help_line("/jot", "Write a note"), "/jot             write a note");
 }

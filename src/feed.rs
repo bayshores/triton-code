@@ -142,8 +142,12 @@ fn finish_step(item: &Value, log: &mut Transcript) {
     if status == "declined" || TOOL_REFUSED.contains(&text(&item["error"], "message")) {
         return log.deny(&id);
     }
-    let failed = status == "failed" || item["exitCode"].as_i64().is_some_and(|code| code != 0);
-    let said = if item["type"] == "mcpToolCall" { tool_text(item) } else { text(item, "aggregatedOutput").to_string() };
+    let failed = status == "failed" || item["success"] == false || item["exitCode"].as_i64().is_some_and(|code| code != 0);
+    let said = match text(item, "type") {
+        "mcpToolCall" => tool_text(item),
+        "dynamicToolCall" => item["contentItems"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        _ => text(item, "aggregatedOutput").to_string(),
+    };
     log.result(&id, Outcome { text: said, failed });
 }
 
@@ -171,8 +175,14 @@ fn step_of(item: &Value) -> Option<Step> {
         "fileChange" => Some(Step::new(id, Act::Change(changes(item)), "")),
         "mcpToolCall" => Some(Step::new(id, Act::Tool { name: tool_name(item) }, "")),
         "webSearch" => Some(Step::new(id, Act::Web { query: text(item, "query").to_string() }, "")),
+        "dynamicToolCall" => Some(helper_step(id, &item["arguments"])),
         _ => None,
     }
+}
+
+/// The tool Triton Code answers itself starts a helper agent: its name, and its task as the step's command.
+fn helper_step(id: &str, given: &Value) -> Step {
+    Step::new(id, Act::Agent { name: text(given, "agent").to_string() }, text(given, "task"))
 }
 
 /// A command is a look when the engine classified every part of it as reading,
@@ -199,7 +209,8 @@ fn look_of(action: &Value) -> Option<Act> {
     }
 }
 
-fn changes(item: &Value) -> Vec<FileChange> {
+/// The files of a change the engine announces.
+pub fn changes(item: &Value) -> Vec<FileChange> {
     let change = |change: &Value| {
         let kind = match text(&change["kind"], "type") {
             "add" => ChangeKind::Add,

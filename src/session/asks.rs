@@ -34,6 +34,15 @@ pub struct Ask {
     pub(super) wanted: Wanted,
 }
 
+/// Stands between a dialog's heading and the name of the helper agent that asks.
+const AGENT_MARK: &str = " · agent ";
+
+/// Put the name of the helper agent that asks on its dialog.
+pub(super) fn name_card(card: &mut Card, name: &str) {
+    card.title = format!("{}{AGENT_MARK}{name}", card.title);
+    card.summary = format!("{} (agent {name})", card.summary);
+}
+
 fn text<'a>(value: &'a Value, name: &str) -> &'a str {
     value[name].as_str().unwrap_or_default()
 }
@@ -44,13 +53,14 @@ impl Session {
         self.asks.front().map(|ask| &ask.card)
     }
 
-    /// The engine asks something and waits.
-    pub(crate) fn asked(&mut self, link: &mut dyn Link, id: Value, method: &str, params: &Value) {
+    /// The engine asks the user something and waits: the question joins those that wait for an answer.
+    pub(super) fn put_question(&mut self, link: &mut dyn Link, id: Value, method: &str, params: &Value) {
         let item = text(params, "itemId").to_string();
         let ask = match method {
             "item/commandExecution/requestApproval" => Ask { card: command_card(params), wanted: Wanted::Decision { id, item: item.clone() } },
             "item/fileChange/requestApproval" => {
-                let card = change_card(&self.changes_of(&item), params, Some(&self.setup.cwd), &self.setup.home);
+                let files = Some(self.changes_of(&item)).filter(|files| !files.is_empty()).unwrap_or_else(|| self.run_changes(&item));
+                let card = change_card(&files, params, Some(&self.setup.cwd), &self.setup.home);
                 Ask { card, wanted: Wanted::Decision { id, item: item.clone() } }
             }
             "item/tool/requestUserInput" => match questions_ask(id.clone(), params) {
@@ -159,18 +169,21 @@ impl Session {
         id: Value,
         questions: Vec<Value>,
         mut picked: Vec<(String, String)>,
-        (card, answer, choice): (&Card, Answer, usize),
+        (asked, answer, choice): (&Card, Answer, usize),
     ) {
         if answer != Answer::Pick {
             link.reply(&id, json!({ "answers": {} }));
             self.stop(link);
             return;
         }
-        picked.push((text(&questions[picked.len()], "id").to_string(), card.options[choice].clone()));
+        picked.push((text(&questions[picked.len()], "id").to_string(), asked.options[choice].clone()));
         if picked.len() == questions.len() {
             return link.reply(&id, question_reply(&picked));
         }
-        let card = question_card(&questions[picked.len()], picked.len(), questions.len());
+        let mut card = question_card(&questions[picked.len()], picked.len(), questions.len());
+        if let Some((_, name)) = asked.title.split_once(AGENT_MARK) {
+            name_card(&mut card, name);
+        }
         self.asks.push_front(Ask { card, wanted: Wanted::Questions { id, questions, picked } });
     }
 

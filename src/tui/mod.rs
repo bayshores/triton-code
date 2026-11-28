@@ -386,7 +386,8 @@ impl Tui {
     }
 }
 
-/// The skills as list rows: the name after its dollar sign, and what it is for.
+/// The skills as list rows (the name after its dollar sign, and what it is for), then the plugins' commands.
 fn skill_items(session: &Session) -> Vec<MenuItem> {
-    session.skills.iter().map(|skill| MenuItem { name: format!("${}", skill.name), about: skill.about.replace('\n', " ") }).collect()
+    let skills = session.skills.iter().map(|skill| MenuItem { name: format!("${}", skill.name), about: skill.about.replace('\n', " ") });
+    skills.chain(session.plugin_commands()).collect()
 }

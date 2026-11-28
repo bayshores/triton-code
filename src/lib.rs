@@ -11,6 +11,7 @@ pub mod clipboard;
 pub mod clock;
 pub mod commands;
 pub mod config;
+pub mod custom;
 pub mod dock;
 pub mod editor;
 pub mod engine;

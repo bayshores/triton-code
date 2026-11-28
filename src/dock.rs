@@ -56,7 +56,7 @@ pub struct DockState<'a> {
     pub help: bool,
     /// A one-line message that takes the mode row's place.
     pub notice: &'a str,
-    /// The installed skills, offered after a `$`.
+    /// The installed skills, offered after a `$`, and the plugins' commands, offered after a `/`.
     pub skills: &'a [MenuItem],
     /// Files offered for the "@" mention being typed; empty when there is none.
     pub files: &'a [String],
@@ -127,15 +127,16 @@ const KEY_HELP: [(&str, &str); 14] = [
 const SHELL_HINT: &str = "shell command · runs here · the agent sees the output";
 
 /// What the list offers for the text typed: after a slash the commands that
-/// start with it, after a dollar sign the skills with it anywhere in their
-/// name. An exact match comes first; nothing is offered once an argument has begun.
-pub fn list_matches(text: &str, skills: &[MenuItem]) -> Vec<MenuItem> {
+/// start with it (Triton Code's, then those in `extras`, which plugins bring),
+/// after a dollar sign the skills in `extras` with it anywhere in their name.
+/// An exact match comes first; nothing is offered once an argument has begun.
+pub fn list_matches(text: &str, extras: &[MenuItem]) -> Vec<MenuItem> {
     if text.contains(char::is_whitespace) {
         return Vec::new();
     }
     let mut found: Vec<MenuItem> = match text.chars().next() {
-        Some('/') => command_list().into_iter().filter(|item| item.name.starts_with(text)).collect(),
-        Some('$') => skills.iter().filter(|skill| skill.name.contains(&text[1..])).cloned().collect(),
+        Some('/') => command_list().into_iter().chain(extras.iter().cloned()).filter(|item| item.name.starts_with(text)).collect(),
+        Some('$') => extras.iter().filter(|skill| skill.name.starts_with('$') && skill.name[1..].contains(&text[1..])).cloned().collect(),
         _ => Vec::new(),
     };
     found.sort_by_key(|item| (item.name != text, !item.name.starts_with(text)));

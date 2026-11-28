@@ -160,3 +160,17 @@ fn a_tool_that_fails_shows_the_reason() {
     feed("item/completed", &json!({ "item": item }), &mut log, &mut FeedState::default());
     assert_eq!(steps(&log)[0].outcome.as_ref().map(|outcome| (outcome.text.as_str(), outcome.failed)), Some(("timed out", true)));
 }
+
+#[test]
+fn a_helper_agent_the_agent_started_is_one_step_with_its_task_and_its_report() {
+    let (log, _) = play("helper", Collapse::Looks);
+    let step = steps(&log)[0];
+    assert_eq!((&step.act, step.command.as_str()), (&Act::Agent { name: "code-explorer".to_string() }, "count the files"));
+    assert_eq!(step.outcome.as_ref().map(|outcome| (outcome.text.as_str(), outcome.failed)), Some(("The helper counted 7 files.", false)));
+    // One that did not work is marked as failed.
+    let mut log = Transcript::new(Collapse::Looks);
+    let item = json!({ "type": "dynamicToolCall", "id": "c1", "tool": "run_agent", "arguments": { "agent": "scribe", "task": "sum up" },
+                       "status": "completed", "contentItems": [{ "type": "inputText", "text": "The helper agent failed: no model" }], "success": false });
+    feed("item/completed", &json!({ "item": item }), &mut log, &mut FeedState::default());
+    assert_eq!(steps(&log)[0].outcome.as_ref().map(|outcome| outcome.failed), Some(true));
+}

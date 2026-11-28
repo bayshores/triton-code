@@ -39,7 +39,7 @@ pub struct MenuItem {
 /// A command as listed: its name, what may follow it, and what it does.
 type Entry = (&'static str, &'static str, &'static str);
 
-const ENTRIES: [Entry; 21] = [
+const ENTRIES: [Entry; 23] = [
     ("help", "", "Show the commands and the keys"),
     ("model", "[name]", "Show or switch the model"),
     ("mode", "[mode]", "Switch: supervised | edits | auto | full | plan"),
@@ -48,6 +48,8 @@ const ENTRIES: [Entry; 21] = [
     ("mcp", "", "List, add or remove MCP servers: more tools for the agent"),
     ("plugins", "", "List, install or remove plugins: packages of skills, MCP servers and hooks"),
     ("hooks", "", "List the hooks of your plugins, and trust one so it runs"),
+    ("agents", "", "List the helper agents your plugins bring"),
+    ("agent", "<name> <task>", "Run a helper agent on one task; its report comes back here"),
     ("resume", "[n]", "List saved conversations, or resume one"),
     ("compact", "", "Summarize the conversation to free up room"),
     ("status", "", "Show the model, the mode, the gateway and the folders"),
@@ -82,6 +84,21 @@ pub fn command_list() -> Vec<MenuItem> {
     ENTRIES.iter().map(|(name, _, about)| MenuItem { name: format!("/{name}"), about: about.to_string() }).collect()
 }
 
+/// Names a command answers to besides the one it is listed by.
+const OTHER_NAMES: [&str; 1] = ["plugin"];
+
+/// True when Triton Code has a command of this name (in small letters, without the slash).
+pub fn is_builtin(name: &str) -> bool {
+    ENTRIES.iter().any(|(entry, ..)| *entry == name) || OTHER_NAMES.contains(&name)
+}
+
+/// One line of `/help`: what is typed, then what it does, starting with a small letter.
+pub fn help_line(head: &str, about: &str) -> String {
+    let mut about = about.chars();
+    let first = about.next().map(|first| first.to_lowercase().to_string()).unwrap_or_default();
+    format!("{head:<16} {first}{}", about.as_str())
+}
+
 /// True when the line is one of the commands above.
 pub fn is_command(line: &str) -> bool {
     parse_command(line).is_some_and(|command| ENTRIES.iter().any(|(name, ..)| *name == command.name))
@@ -91,9 +108,7 @@ pub fn is_command(line: &str) -> bool {
 pub fn help_text() -> String {
     let line = |(name, hint, about): &Entry| {
         let head = if hint.is_empty() { format!("/{name}") } else { format!("/{name} {hint}") };
-        let mut about = about.chars();
-        let first = about.next().map(|first| first.to_lowercase().to_string()).unwrap_or_default();
-        format!("{head:<16} {first}{}", about.as_str())
+        help_line(&head, about)
     };
     ENTRIES.iter().map(line).chain(KEYS.iter().map(|key| key.to_string())).collect::<Vec<_>>().join("\n")
 }
