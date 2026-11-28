@@ -21,10 +21,7 @@ fn the_engine_is_pointed_at_the_gateway_by_arguments_and_the_key_is_only_named()
     let args = launch_args(&config());
     assert_eq!(args[0], "app-server");
     assert_eq!(args[1..5], ["-c", "model_provider=\"tritonai\"", "-c", "model=\"api-glm-5.3\""]);
-    assert_eq!(
-        args[6],
-        "model_providers.tritonai={name=\"TritonAI\", base_url=\"https://x.edu/v1\", env_key=\"TRITONAI_API_KEY\", wire_api=\"responses\"}"
-    );
+    assert_eq!(args[6], "model_providers.tritonai={name=\"TritonAI\", base_url=\"https://x.edu/v1\", env_key=\"TRITONAI_API_KEY\", wire_api=\"responses\"}");
 }
 
 #[test]

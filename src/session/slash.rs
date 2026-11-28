@@ -63,7 +63,14 @@ impl Session {
         let (config, cwd) = (self.setup.config.clone(), self.setup.cwd.clone());
         let home = config.home.to_string_lossy().into_owned();
         let text = match name {
-            "status" => status_text(&Status { model: &self.model, mode: self.mode.word(), base_url: &config.base_url, cwd: &cwd, home: &home, thread: self.thread.as_deref() }),
+            "status" => status_text(&Status {
+                model: &self.model,
+                mode: self.mode.word(),
+                base_url: &config.base_url,
+                cwd: &cwd,
+                home: &home,
+                thread: self.thread.as_deref(),
+            }),
             "usage" => usage_text(self.feed.tokens, self.feed.context),
             "config" => config_text(&config.home, &read_settings(&config.home)),
             "memory" => memory_text(&instruction_files(&engine_home(&config), Path::new(&cwd)), Path::new(&cwd)),
@@ -98,7 +105,9 @@ impl Session {
     pub fn models_listed(&mut self, models: Result<Vec<String>, String>) {
         match models {
             Ok(names) if names.is_empty() => self.say("The gateway listed no chat models for this key."),
-            Ok(names) => self.say(&format!("The gateway lists these chat models (it may accept others):\n  {}\nSwitch with /model <name>.", names.join("\n  "))),
+            Ok(names) => {
+                self.say(&format!("The gateway lists these chat models (it may accept others):\n  {}\nSwitch with /model <name>.", names.join("\n  ")))
+            }
             Err(reason) => self.say(&format!("The gateway's model list could not be read: {reason}")),
         }
     }

@@ -28,10 +28,7 @@ fn cutting_keeps_the_first_row() {
 #[test]
 fn a_selected_stretch_is_shown_in_reverse_also_across_a_color_change() {
     assert_eq!(reverse_columns("abcdef", 1, 3), "a\u{1b}[7mbc\u{1b}[27mdef");
-    assert_eq!(
-        reverse_columns(&format!("a{RED}bc{OFF}def"), 2, 5),
-        format!("a{RED}b\u{1b}[7mc{OFF}\u{1b}[7mde\u{1b}[27mf")
-    );
+    assert_eq!(reverse_columns(&format!("a{RED}bc{OFF}def"), 2, 5), format!("a{RED}b\u{1b}[7mc{OFF}\u{1b}[7mde\u{1b}[27mf"));
     assert_eq!(reverse_columns("abc", 1, 9), "a\u{1b}[7mbc\u{1b}[27m");
     assert_eq!(reverse_columns("abc", 2, 2), "abc");
 }

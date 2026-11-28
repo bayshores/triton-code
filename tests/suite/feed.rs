@@ -107,9 +107,7 @@ fn a_command_the_user_typed_shows_what_it_printed_and_gets_no_closing_line() {
     let mut log = Transcript::new(Collapse::None);
     let mut state = FeedState::default();
     log.user("!ls");
-    let item = |status: &str, output: &str, code: i64| {
-        json!({ "item": { "type": "commandExecution", "id": "c1", "command": "/bin/zsh -lc ls", "source": "userShell", "status": status, "commandActions": [], "aggregatedOutput": output, "exitCode": code } })
-    };
+    let item = |status: &str, output: &str, code: i64| json!({ "item": { "type": "commandExecution", "id": "c1", "command": "/bin/zsh -lc ls", "source": "userShell", "status": status, "commandActions": [], "aggregatedOutput": output, "exitCode": code } });
     feed("turn/started", &json!({ "turn": { "id": "t1" } }), &mut log, &mut state);
     feed("item/started", &item("inProgress", "", 0), &mut log, &mut state);
     feed("item/completed", &item("completed", "\u{1b}[32ma.rs\u{1b}[0m\nb.rs\t1\n", 0), &mut log, &mut state);

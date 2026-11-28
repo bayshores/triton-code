@@ -1,0 +1,3 @@
+# One style for everyone: `cargo fmt` applies it, the checks refuse anything else.
+max_width = 160
+use_small_heuristics = "Max"

@@ -56,7 +56,12 @@ fn a_click_lands_on_an_item_the_input_a_list_row_or_an_answer() {
     let listed = Dock { list: Some(ListSpan { top: 1, start: 4, count: 2 }), ..dock() };
     let frame = full_frame(laid(20), listed, &mut Scroll::default(), (40, 10), &PLAIN);
     assert_eq!(hit_test(&frame, 6, 0), Some(Hit::List(4)));
-    let asking = Dock { lines: lines(&["", "rule", "title", "question", "1. yes", "2. no", "   more", "", "foot"]), answers: vec![4, 5], input: (0, Vec::new()), ..dock() };
+    let asking = Dock {
+        lines: lines(&["", "rule", "title", "question", "1. yes", "2. no", "   more", "", "foot"]),
+        answers: vec![4, 5],
+        input: (0, Vec::new()),
+        ..dock()
+    };
     let frame = full_frame(laid(20), asking, &mut Scroll::default(), (40, 12), &PLAIN);
     let hits: Vec<Option<Hit>> = (6..12).map(|row| hit_test(&frame, row, 0)).collect();
     assert_eq!(hits, [None, Some(Hit::Answer(0)), Some(Hit::Answer(1)), Some(Hit::Answer(1)), None, None]);

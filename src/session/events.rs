@@ -102,7 +102,9 @@ impl Session {
         if self.listed.is_empty() {
             return self.say("No conversations saved for this folder yet.");
         }
-        let line = |(index, (id, preview)): (usize, &(String, String))| format!("{}. {}  ({id})", index + 1, crate::paths::clip_end(preview.lines().next().unwrap_or_default(), 32));
+        let line = |(index, (id, preview)): (usize, &(String, String))| {
+            format!("{}. {}  ({id})", index + 1, crate::paths::clip_end(preview.lines().next().unwrap_or_default(), 32))
+        };
         let rows: Vec<String> = self.listed.iter().enumerate().map(line).collect();
         self.say(&format!("{}\nRun: /resume <number>", rows.join("\n")));
     }
@@ -156,9 +158,11 @@ impl Session {
 
 /// The skills that are switched on, by name.
 fn skills_from(result: &Value) -> Vec<Skill> {
-    let skill = |skill: &Value| Skill { name: text(skill, "name").to_string(), about: text(skill, "description").to_string(), path: text(skill, "path").to_string() };
+    let skill =
+        |skill: &Value| Skill { name: text(skill, "name").to_string(), about: text(skill, "description").to_string(), path: text(skill, "path").to_string() };
     let groups = result["data"].as_array().into_iter().flatten();
-    let mut skills: Vec<Skill> = groups.flat_map(|group| group["skills"].as_array().into_iter().flatten()).filter(|skill| skill["enabled"] != false).map(skill).collect();
+    let mut skills: Vec<Skill> =
+        groups.flat_map(|group| group["skills"].as_array().into_iter().flatten()).filter(|skill| skill["enabled"] != false).map(skill).collect();
     skills.sort_by(|a, b| a.name.cmp(&b.name));
     skills.dedup_by(|a, b| a.name == b.name);
     skills

@@ -3,7 +3,9 @@
 use serde_json::json;
 use triton_code::args::Mode;
 use triton_code::clock::civil_time;
-use triton_code::report::{Status, config_text, export_name, export_text, find_project_root, instruction_files, last_answer, memory_text, permissions_text, status_text, usage_text};
+use triton_code::report::{
+    Status, config_text, export_name, export_text, find_project_root, instruction_files, last_answer, memory_text, permissions_text, status_text, usage_text,
+};
 use triton_code::transcript::{Collapse, Transcript};
 
 use crate::temp_dir;

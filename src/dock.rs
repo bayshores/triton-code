@@ -184,7 +184,13 @@ fn working_rows(state: &DockState, room: usize, ctx: &Ctx) -> Vec<String> {
     if !state.busy {
         return Vec::new();
     }
-    let word = if state.shell { "Running" } else if state.word.is_empty() { "Working" } else { state.word };
+    let word = if state.shell {
+        "Running"
+    } else if state.word.is_empty() {
+        "Working"
+    } else {
+        state.word
+    };
     let head = format!("{} {word}…", WAVE_FRAMES[state.frame % WAVE_FRAMES.len()]);
     let mut facts = vec![format!("{}s", state.seconds)];
     if state.tokens > 0 {

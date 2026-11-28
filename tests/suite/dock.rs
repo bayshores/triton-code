@@ -12,9 +12,27 @@ use triton_code::transcript::{ChangeKind, FileChange};
 const CTX: Ctx = Ctx { theme: PLAIN, width: 60, cwd: Some("/work"), home: "/home/x", verbose: false, now: 0, utc_offset: 0 };
 
 const BASE: DockState = DockState {
-    mode: Mode::Auto, model: "api-glm-5.3", branch: "main", context: Some(4), busy: false, seconds: 0, tokens: 0, frame: 0,
-    word: "Surfing", shell: false, asking: None, choice: 0, chars: &[], cursor: 0, queued: &[], menu: 0, menu_off: false,
-    help: false, notice: "", skills: &[], files: &[],
+    mode: Mode::Auto,
+    model: "api-glm-5.3",
+    branch: "main",
+    context: Some(4),
+    busy: false,
+    seconds: 0,
+    tokens: 0,
+    frame: 0,
+    word: "Surfing",
+    shell: false,
+    asking: None,
+    choice: 0,
+    chars: &[],
+    cursor: 0,
+    queued: &[],
+    menu: 0,
+    menu_off: false,
+    help: false,
+    notice: "",
+    skills: &[],
+    files: &[],
 };
 
 fn chars(text: &str) -> Vec<char> {
@@ -85,11 +103,17 @@ fn a_slash_opens_the_commands_and_a_dollar_sign_the_skills() {
     assert_eq!(names("/mo", &[]), ["/model", "/mode"]);
     assert_eq!(names("/mode", &[]), ["/mode", "/model"]);
     assert!(names("/mode sup", &[]).is_empty() && names("hello", &[]).is_empty());
-    let skills = [MenuItem { name: "$retide".to_string(), about: "Again.".to_string() }, MenuItem { name: "$tide-word".to_string(), about: "Gives the tide word.".to_string() }];
+    let skills = [
+        MenuItem { name: "$retide".to_string(), about: "Again.".to_string() },
+        MenuItem { name: "$tide-word".to_string(), about: "Gives the tide word.".to_string() },
+    ];
     assert_eq!(names("$ti", &skills), ["$tide-word", "$retide"]);
     let line = chars("/mo");
     let made = dock(&DockState { menu: 1, ..typed(&line) });
-    assert_eq!(&made.lines[..4], ["", "    /model        Show or switch the model", "  ▸ /mode         Switch: supervised | edits | auto | full …", "─".repeat(60).as_str()]);
+    assert_eq!(
+        &made.lines[..4],
+        ["", "    /model        Show or switch the model", "  ▸ /mode         Switch: supervised | edits | auto | full …", "─".repeat(60).as_str()]
+    );
     assert_eq!(made.list.map(|list| (list.top, list.start, list.count)), Some((1, 0, 2)));
     assert_eq!(made.input.0, 4);
     assert!(dock(&DockState { menu_off: true, ..typed(&line) }).list.is_none());
@@ -137,8 +161,18 @@ fn a_command_s_approval_shows_the_command_the_question_and_numbered_answers() {
     let made = dock(&DockState { asking: Some(&card), choice: 1, ..BASE });
     let dashes = "╌".repeat(60);
     let expected = [
-        "", &format!("── approve {}", "─".repeat(49)), " Run command", " needs to write", &dashes, "  touch a.txt", &dashes,
-        " Run this command?", "   1. Yes", " ▸ 2. No", "", " ↑↓ choose · enter confirm · 1-9 pick · esc says no",
+        "",
+        &format!("── approve {}", "─".repeat(49)),
+        " Run command",
+        " needs to write",
+        &dashes,
+        "  touch a.txt",
+        &dashes,
+        " Run this command?",
+        "   1. Yes",
+        " ▸ 2. No",
+        "",
+        " ↑↓ choose · enter confirm · 1-9 pick · esc says no",
     ];
     assert_eq!(made.lines, expected);
     assert_eq!((made.answers.clone(), made.row, made.col), (vec![8, 9], 9, 0));

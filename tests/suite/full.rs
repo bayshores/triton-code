@@ -100,7 +100,8 @@ fn a_click_on_an_answer_gives_it() {
     let mut rig = rig_view("full-answer", View::Fullscreen);
     rig.notice("turn/started", json!({ "turn": { "id": "u1" } }));
     let params = json!({ "itemId": "c1", "command": "/bin/zsh -lc 'touch a'", "availableDecisions": ["accept", "cancel"] });
-    rig.session.incoming(&mut rig.link, triton_code::protocol::Incoming::Ask { id: json!(9), method: "item/commandExecution/requestApproval".to_string(), params });
+    rig.session
+        .incoming(&mut rig.link, triton_code::protocol::Incoming::Ask { id: json!(9), method: "item/commandExecution/requestApproval".to_string(), params });
     let no = rig.row_of("2. No");
     rig.click(no, 5);
     assert_eq!(rig.link.replies.last(), Some(&(json!(9), json!({ "decision": "cancel" }))));

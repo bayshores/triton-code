@@ -1,0 +1,60 @@
+# Runs on every push and pull request: the same checks as ./check.sh, on
+# macOS, Linux and Windows, then an install of the npm package and a start.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Checks (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Format, lint, tests
+        run: ./check.sh
+      - name: Build the program
+        run: cargo build --release
+      - name: Put the npm package together
+        run: |
+          kind=$(node -p 'process.platform + "-" + process.arch')
+          mkdir -p "built/$kind"
+          cp target/release/triton-code${{ runner.os == 'Windows' && '.exe' || '' }} "built/$kind/"
+          node npm/pack.mjs built
+          cd npm/out && npm pack
+      - name: Install it the way a person does
+        run: npm install -g ./npm/out/triton-code-*.tgz
+      - name: Start it against a stand-in gateway
+        run: |
+          triton-code --version
+          node .github/fake-gateway.mjs 8089 &
+          sleep 2
+          printf 'hi\n' | TRITONAI_API_KEY=made-up TRITON_BASE_URL=http://127.0.0.1:8089 TRITON_CODE_HOME="$RUNNER_TEMP/triton-home" triton-code --plain | tee started.txt
+          grep -q "The gateway rejected" started.txt
+
+  oldest-rust:
+    name: Builds with the oldest Rust the README names
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the oldest version from Cargo.toml
+        run: echo "OLDEST=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_ENV"
+      - run: rustup toolchain install "$OLDEST" --profile minimal
+      - run: cargo "+$OLDEST" check --all-targets

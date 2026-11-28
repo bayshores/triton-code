@@ -89,7 +89,10 @@ fn the_rows_of_a_change_carry_their_line_numbers_and_a_gap_between_stretches() {
 #[test]
 fn the_closing_line_s_numbers_are_short() {
     assert_eq!((format_tokens(651), format_tokens(1_234), format_tokens(3_400_000)), ("651".to_string(), "1.2k".to_string(), "3.4M".to_string()));
-    assert_eq!((format_span(900), format_span(12_300), format_span(125_000), format_span(3_725_000)), ("0s".to_string(), "12s".to_string(), "2m 5s".to_string(), "1h 2m".to_string()));
+    assert_eq!(
+        (format_span(900), format_span(12_300), format_span(125_000), format_span(3_725_000)),
+        ("0s".to_string(), "12s".to_string(), "2m 5s".to_string(), "1h 2m".to_string())
+    );
 }
 
 #[test]

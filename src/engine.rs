@@ -60,9 +60,7 @@ pub fn engine_home(config: &Config) -> PathBuf {
 pub fn launch_args(config: &Config) -> Vec<String> {
     let quoted = |text: &str| Value::from(text).to_string();
     let address = quoted(&format!("{}/v1", config.base_url));
-    let entry = format!(
-        "model_providers.{PROVIDER}={{name=\"TritonAI\", base_url={address}, env_key=\"{KEY_NAME}\", wire_api=\"responses\"}}"
-    );
+    let entry = format!("model_providers.{PROVIDER}={{name=\"TritonAI\", base_url={address}, env_key=\"{KEY_NAME}\", wire_api=\"responses\"}}");
     let settings = [format!("model_provider=\"{PROVIDER}\""), format!("model={}", quoted(&config.model)), entry];
     let mut args = vec!["app-server".to_string()];
     for setting in settings {

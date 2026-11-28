@@ -115,7 +115,8 @@ impl Tui {
     /// The conversation in full, and the rows where each message from the user starts.
     fn verbose_rows(&mut self, session: &Session, ctx: &Ctx) -> (Vec<String>, Vec<usize>) {
         let laid = layout_owned(&session.log.entries, &Ctx { verbose: true, ..*ctx }, &mut self.cache);
-        let starts = |row: &usize| *row > 0 && laid.owners[*row] != laid.owners[*row - 1] && matches!(session.log.entries[laid.owners[*row]].item, Item::User(_));
+        let starts =
+            |row: &usize| *row > 0 && laid.owners[*row] != laid.owners[*row - 1] && matches!(session.log.entries[laid.owners[*row]].item, Item::User(_));
         let marks = (0..laid.rows.len()).filter(starts).map(|row| row + 1).collect();
         (laid.rows, marks)
     }

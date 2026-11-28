@@ -1,0 +1,4 @@
+# The Rust version every check runs with, here and on the build servers.
+[toolchain]
+channel = "1.91.1"
+components = ["clippy", "rustfmt"]

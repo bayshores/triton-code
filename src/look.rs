@@ -6,8 +6,7 @@
 pub const NAME: &str = "Triton Code";
 
 /// Shown in the header, in `--version` and at the top of the README.
-pub const NOTICE: &str =
-    "Unofficial. Not affiliated with or endorsed by UC San Diego, the TritonAI team, OpenAI or Anthropic.";
+pub const NOTICE: &str = "Unofficial. Not affiliated with or endorsed by UC San Diego, the TritonAI team, OpenAI or Anthropic.";
 
 /// The trident before the input.
 pub const PROMPT: &str = "ψ";

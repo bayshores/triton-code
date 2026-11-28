@@ -59,7 +59,8 @@ pub fn usage_text(tokens: u64, context: Option<(u64, u64)>) -> String {
 /// /config: the settings file, what it holds, and the command that changes each value.
 pub fn config_text(home: &Path, settings: &Settings) -> String {
     let saved = |name: &str, unset: &str| settings.get(name).and_then(|value| value.as_str()).map_or(format!("(not saved; {unset})"), str::to_string);
-    let words: Vec<&str> = settings.get("workingWords").and_then(|words| words.as_array()).into_iter().flatten().filter_map(|word| word.as_str().or(word[0].as_str())).collect();
+    let words: Vec<&str> =
+        settings.get("workingWords").and_then(|words| words.as_array()).into_iter().flatten().filter_map(|word| word.as_str().or(word[0].as_str())).collect();
     let words = if words.is_empty() { "(not saved; the sea words are used)".to_string() } else { words.join(", ") };
     let rows = [
         ("model", format!("{}   change: /model <name>", saved("model", "the start-up default is used"))),

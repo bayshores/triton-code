@@ -13,19 +13,19 @@ use crate::approval::Card;
 use crate::branch::git_branch;
 use crate::commands::MenuItem;
 use crate::dock::{Dock, DockState, build_dock, list_matches};
-use crate::pager::Pager;
-use crate::pointer::Pointer;
-use crate::rows::RowCache;
-use crate::screen::Painter;
-use crate::view::{Frame, Scroll};
 use crate::editor::{Edit, Editor, Key, Press};
 use crate::files::{file_matches, fill_mention, list_files, mention_at};
 use crate::inputlog::{load_inputs, save_input};
+use crate::pager::Pager;
+use crate::pointer::Pointer;
 use crate::printer::Printer;
 use crate::protocol::Link;
 use crate::rows::Ctx;
+use crate::rows::RowCache;
+use crate::screen::Painter;
 use crate::screen::Screen;
 use crate::session::Session;
+use crate::view::{Frame, Scroll};
 
 /// Answer keys are ignored this long after an approval appears, and after any key
 /// pressed too soon, so typing cannot answer it.
@@ -308,12 +308,27 @@ impl Tui {
         let (skills, files, queued) = (skill_items(session), self.file_offers(), session.waiting_lines());
         let notice = if within(self.exit_at, ctx.now, EXIT_MS) { "Press ctrl+c again to exit" } else { "" };
         let state = DockState {
-            mode: session.mode, model: &session.model, branch: &self.branch,
+            mode: session.mode,
+            model: &session.model,
+            branch: &self.branch,
             context: session.feed.context.filter(|(_, window)| *window > 0).map(|(used, window)| used * 100 / window),
-            busy: session.busy, seconds: self.busy_since.map_or(0, |since| ctx.now.saturating_sub(since) / 1_000),
-            tokens: session.feed.turn_tokens(), frame: self.ticks / 2, word: &session.word.doing, shell: session.shell,
-            asking: session.asking(), choice: self.choice, chars: &self.editor.chars, cursor: self.editor.cursor,
-            queued: &queued, menu: self.menu, menu_off: self.menu_off, help: self.help, notice, skills: &skills, files: &files,
+            busy: session.busy,
+            seconds: self.busy_since.map_or(0, |since| ctx.now.saturating_sub(since) / 1_000),
+            tokens: session.feed.turn_tokens(),
+            frame: self.ticks / 2,
+            word: &session.word.doing,
+            shell: session.shell,
+            asking: session.asking(),
+            choice: self.choice,
+            chars: &self.editor.chars,
+            cursor: self.editor.cursor,
+            queued: &queued,
+            menu: self.menu,
+            menu_off: self.menu_off,
+            help: self.help,
+            notice,
+            skills: &skills,
+            files: &files,
         };
         build_dock(&state, ctx)
     }

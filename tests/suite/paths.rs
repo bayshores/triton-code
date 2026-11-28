@@ -1,6 +1,6 @@
 //! Paths on screen: short when possible, and never cut so the file name is lost.
 
-use triton_code::paths::{plain_path, clip_end, clip_folder, clip_start, display_path};
+use triton_code::paths::{clip_end, clip_folder, clip_start, display_path, plain_path};
 
 #[test]
 fn a_path_inside_the_working_folder_is_shown_relative_to_it() {

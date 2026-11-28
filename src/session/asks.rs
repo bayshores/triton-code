@@ -120,7 +120,14 @@ impl Session {
 
     /// One question answered: ask the next, or send all the answers. Leaving a
     /// question stops the turn, so the user can answer in their own words.
-    fn pick(&mut self, link: &mut dyn Link, id: Value, questions: Vec<Value>, mut picked: Vec<(String, String)>, (card, answer, choice): (&Card, Answer, usize)) {
+    fn pick(
+        &mut self,
+        link: &mut dyn Link,
+        id: Value,
+        questions: Vec<Value>,
+        mut picked: Vec<(String, String)>,
+        (card, answer, choice): (&Card, Answer, usize),
+    ) {
         if answer != Answer::Pick {
             link.reply(&id, json!({ "answers": {} }));
             self.stop(link);

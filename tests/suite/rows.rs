@@ -108,7 +108,10 @@ fn a_long_change_is_cut_until_it_is_opened() {
     log.call(Step::new("f1", Act::Change(vec![file]), ""));
     log.result("f1", done(""));
     let rows = last_rows(&log, &CTX);
-    assert_eq!((rows[0].as_str(), rows[1].as_str(), rows[13].as_str(), rows[14].as_str()), ("┌ Create new.txt", "│  1 +line 1", "│ … 8 more lines", "└ added 20 lines"));
+    assert_eq!(
+        (rows[0].as_str(), rows[1].as_str(), rows[13].as_str(), rows[14].as_str()),
+        ("┌ Create new.txt", "│  1 +line 1", "│ … 8 more lines", "└ added 20 lines")
+    );
     assert_eq!(last_rows(&log, &Ctx { verbose: true, ..CTX }).len(), 22);
 }
 

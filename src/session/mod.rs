@@ -129,7 +129,27 @@ impl Session {
         let (mode, model) = (setup.config.mode, setup.config.model.clone());
         let (waiting, asks, sent) = (VecDeque::new(), VecDeque::new(), HashMap::new());
         let feed = FeedState::default();
-        Session { log, feed, mode, model, busy: false, shell: false, done: false, skills: Vec::new(), word, effects: Vec::new(), setup, thread: None, waiting, asks, sent, listed: Vec::new(), plan: String::new(), plan_fresh: false, stopping: false }
+        Session {
+            log,
+            feed,
+            mode,
+            model,
+            busy: false,
+            shell: false,
+            done: false,
+            skills: Vec::new(),
+            word,
+            effects: Vec::new(),
+            setup,
+            thread: None,
+            waiting,
+            asks,
+            sent,
+            listed: Vec::new(),
+            plan: String::new(),
+            plan_fresh: false,
+            stopping: false,
+        }
     }
 
     /// Show the header and open a conversation: a fresh one, the one named by
