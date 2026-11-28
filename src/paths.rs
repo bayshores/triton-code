@@ -1,0 +1,62 @@
+//! How paths and long text are shown on screen.
+
+use std::path::Path;
+
+use crate::look::CUT;
+
+/// Relative to the working folder when inside it, else with ~ for the home folder.
+pub fn display_path(path: &str, cwd: Option<&str>, home: &str) -> String {
+    if !Path::new(path).is_absolute() {
+        return path.to_string();
+    }
+    if let Some(inside) = cwd.and_then(|cwd| Path::new(path).strip_prefix(cwd).ok()) {
+        let inside = inside.to_string_lossy();
+        return if inside.is_empty() { ".".to_string() } else { inside.into_owned() };
+    }
+    match Path::new(path).strip_prefix(home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) => format!("~/{}", rest.to_string_lossy()),
+        Err(_) => path.to_string(),
+    }
+}
+
+/// The home folder of the person running the program.
+pub fn home_dir() -> String {
+    std::env::var("HOME").unwrap_or_default()
+}
+
+fn length(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// Cut long text at the end, marking the cut.
+pub fn clip_end(text: &str, max: usize) -> String {
+    if length(text) <= max {
+        return text.to_string();
+    }
+    text.chars().take(max.saturating_sub(1)).collect::<String>() + CUT
+}
+
+/// Cut a long path at the front, so the file name at the end is never lost.
+pub fn clip_start(text: &str, max: usize) -> String {
+    let size = length(text);
+    if size <= max {
+        return text.to_string();
+    }
+    CUT.to_string() + &text.chars().skip(size + 1 - max).collect::<String>()
+}
+
+/// Cut a long folder path at the front between folder names: "/…/last/two".
+pub fn clip_folder(path: &str, max: usize) -> String {
+    if length(path) <= max {
+        return path.to_string();
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    let tail = |from: usize| format!("/{CUT}/{}", parts[from..].join("/"));
+    let mut kept = parts.len() - 1;
+    while kept > 1 && length(&tail(kept - 1)) <= max {
+        kept -= 1;
+    }
+    let short = tail(kept);
+    if length(&short) <= max { short } else { clip_start(path, max) }
+}
