@@ -39,14 +39,15 @@ pub struct MenuItem {
 /// A command as listed: its name, what may follow it, and what it does.
 type Entry = (&'static str, &'static str, &'static str);
 
-const ENTRIES: [Entry; 20] = [
+const ENTRIES: [Entry; 21] = [
     ("help", "", "Show the commands and the keys"),
     ("model", "[name]", "Show or switch the model"),
     ("mode", "[mode]", "Switch: supervised | edits | auto | full | plan"),
     ("plan", "", "Switch to plan mode, or show the plan the agent wrote"),
     ("skills", "", "List the installed skills"),
     ("mcp", "", "List, add or remove MCP servers: more tools for the agent"),
-    ("plugins", "", "List, install or remove plugins: packages of skills and MCP servers"),
+    ("plugins", "", "List, install or remove plugins: packages of skills, MCP servers and hooks"),
+    ("hooks", "", "List the hooks of your plugins, and trust one so it runs"),
     ("resume", "[n]", "List saved conversations, or resume one"),
     ("compact", "", "Summarize the conversation to free up room"),
     ("status", "", "Show the model, the mode, the gateway and the folders"),

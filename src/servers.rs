@@ -11,11 +11,10 @@ pub const USAGE: &str = "/mcp                                  list the MCP serv
 /mcp add <name> <command> [arguments]   add a program on this computer
 /mcp add <name> <https address>         add a server on the web
 /mcp remove <name>                      remove one
+/mcp login <name>                       log in to a server in your browser
+/mcp logout <name>                      forget that login
 Before the command, --env NAME hands the program one of your environment variables;
 before an address, --token-env NAME names the variable that holds its access token.";
-
-/// What is said of a server that wants a login in a browser.
-pub const NEEDS_LOGIN: &str = "needs a login in a browser";
 
 /// What a `/mcp` line asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +30,10 @@ pub enum ServerAsk {
     },
     /// Remove the server with this name.
     Remove(String),
+    /// Log in to the server with this name, in the browser.
+    Login(String),
+    /// Forget the login of the server with this name.
+    Logout(String),
 }
 
 /// An MCP server as the engine reports it.
@@ -44,6 +47,8 @@ pub struct Server {
     pub plugin: Option<String>,
     /// Why it offers nothing: it did not start, or it wants a login.
     pub trouble: Option<String>,
+    /// A login in the browser was done for it.
+    pub logged_in: bool,
 }
 
 /// Split on spaces; a part in double quotes stays whole.
@@ -77,6 +82,8 @@ pub fn parse_servers(arg: &str) -> Result<ServerAsk, String> {
         [] | ["list"] => Ok(ServerAsk::List),
         ["add", name, rest @ ..] if !rest.is_empty() => Ok(ServerAsk::Add { name: valid_name(name)?, entry: entry(rest)? }),
         ["remove", name] => Ok(ServerAsk::Remove(valid_name(name)?)),
+        ["login", name] => Ok(ServerAsk::Login(valid_name(name)?)),
+        ["logout", name] => Ok(ServerAsk::Logout(valid_name(name)?)),
         _ => Err(USAGE.to_string()),
     }
 }
@@ -126,16 +133,22 @@ fn entry(words: &[&str]) -> Result<Value, String> {
     }
 }
 
+/// What is said of a server that wants a login in a browser, and how to do it.
+pub fn needs_login(name: &str) -> String {
+    format!("needs a login: /mcp login {name}")
+}
+
 /// The servers in the engine's answer to `mcpServerStatus/list`, by name.
 pub fn servers_from(result: &Value) -> Vec<Server> {
     let text = |value: &Value| value.as_str().map(str::to_string);
     let server = |status: &Value| {
         let mut tools: Vec<String> = status["tools"].as_object().map(|tools| tools.keys().cloned().collect()).unwrap_or_default();
         tools.sort();
-        let login = (status["authStatus"] == "notLoggedIn").then(|| NEEDS_LOGIN.to_string());
+        let name = text(&status["name"]).unwrap_or_default();
+        let login = (status["authStatus"] == "notLoggedIn").then(|| needs_login(&name));
         let trouble = login.or(text(&status["toolsError"]).map(|error| format!("did not start: {error}")));
         let plugin = text(&status["pluginId"]).map(|id| id.split('@').next().unwrap_or_default().to_string());
-        Server { name: text(&status["name"]).unwrap_or_default(), tools, plugin, trouble }
+        Server { name, tools, plugin, trouble, logged_in: status["authStatus"] == "oAuth" }
     };
     let mut servers: Vec<Server> = result["data"].as_array().into_iter().flatten().map(server).collect();
     servers.sort_by(|a, b| a.name.cmp(&b.name));
@@ -155,7 +168,8 @@ pub fn servers_text(servers: &[Server]) -> String {
             1 => format!("1 tool: {}", server.tools[0]),
             many => format!("{many} tools: {}", server.tools.join(", ")),
         };
-        let from = server.plugin.as_ref().map(|plugin| format!("   (plugin {plugin})")).unwrap_or_default();
+        let plugin = server.plugin.as_ref().map(|plugin| format!("   (plugin {plugin})")).unwrap_or_default();
+        let from = format!("{plugin}{}", if server.logged_in { "   (logged in)" } else { "" });
         let room = 60usize.saturating_sub(from.chars().count()).max(24);
         format!("  {:<wide$}   {}{from}", server.name, clip_end(server.trouble.as_deref().unwrap_or(&tools), room))
     };

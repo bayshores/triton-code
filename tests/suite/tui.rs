@@ -288,3 +288,39 @@ fn final_rows_are_printed_once_and_rows_that_can_change_stay_above_the_input() {
     assert!(closed.ends_with("\u{1b}[J") || closed.contains("\u{1b}[J"));
     assert_eq!(rig.tui.draw(&rig.session, &ctx(rig.now), 40), "");
 }
+
+#[test]
+fn a_typed_field_takes_the_keys_return_sends_the_answer_and_what_was_being_typed_comes_back() {
+    let mut rig = rig("tui-field");
+    rig.kind("my own half message");
+    let schema =
+        json!({ "type": "object", "properties": { "name": { "type": "string", "title": "Your name" }, "gift": { "type": "boolean" } }, "required": ["name"] });
+    let params = json!({ "serverName": "asker", "mode": "form", "_meta": null, "message": "Fill in.", "requestedSchema": schema });
+    rig.session.incoming(&mut rig.link, Incoming::Ask { id: json!(9), method: "mcpServer/elicitation/request".to_string(), params });
+    assert!(rig.lines().contains(&"ψ ".to_string()), "the field starts empty: {:?}", rig.lines());
+    rig.kind("Ada");
+    rig.press(Press::Return);
+    assert!(rig.lines().contains(&"ψ Ada".to_string()), "the guard time has not passed");
+    rig.now += 600;
+    rig.press(Press::Return);
+    assert!(rig.lines().contains(&" ▸ 1. Yes".to_string()) && rig.link.replies.is_empty());
+    rig.now += 600;
+    rig.kind("2");
+    assert_eq!(rig.link.replies, [(json!(9), json!({ "action": "accept", "content": { "name": "Ada", "gift": false } }))]);
+    assert!(rig.lines().contains(&"ψ my own half message".to_string()), "{:?}", rig.lines());
+    assert!(rig.sent().is_empty(), "nothing was sent as a message");
+}
+
+#[test]
+fn escape_on_a_typed_field_cancels_the_form() {
+    let mut rig = rig("tui-field-esc");
+    let schema = json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] });
+    let params = json!({ "serverName": "asker", "mode": "form", "_meta": null, "message": "Fill in.", "requestedSchema": schema });
+    rig.session.incoming(&mut rig.link, Incoming::Ask { id: json!(9), method: "mcpServer/elicitation/request".to_string(), params });
+    rig.lines();
+    rig.kind("Ad");
+    rig.press(Press::Escape);
+    assert_eq!(rig.link.replies, [(json!(9), json!({ "action": "cancel" }))]);
+    let lines = rig.lines();
+    assert_eq!(rig.tui.editor.text(), "", "what was typed for the field is gone: {lines:?}");
+}

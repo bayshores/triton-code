@@ -5,10 +5,11 @@ use serde_json::{Value, json};
 
 use super::{Sent, Session};
 use crate::commands::parse_command;
+use crate::hooks::{HookAsk, parse_hooks};
 use crate::paths::clip_end;
 use crate::plugins::{PluginAsk, brings, find_plugin, market_errors, market_source, markets_from, parse_plugins, plugins_text};
 use crate::protocol::Link;
-use crate::servers::{NEEDS_LOGIN, Server, ServerAsk, parse_servers, server_key, servers_from, servers_text};
+use crate::servers::{Server, ServerAsk, needs_login, parse_servers, server_key, servers_from, servers_text};
 
 /// What is done to a plugin once the plugins are listed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,34 +37,44 @@ pub(crate) enum Step {
     MarketAdded,
     /// Plugins or marketplaces changed: `done` is said, and skills and servers are loaded again.
     Changed { done: String },
+    /// The engine was asked where to log in to this MCP server.
+    LoginAsked { name: String },
+    /// The hooks are listed: to show them, or to change the one named.
+    Hooks { ask: HookAsk },
+    /// A hook's trust was written; `done` is said and the hooks are listed.
+    HookWritten { done: String },
 }
 
 impl Step {
     /// What failed, when the engine refuses this step.
-    fn what(&self) -> &'static str {
+    pub(crate) fn what(&self) -> &'static str {
         match self {
             Step::Servers { .. } => "Listing the MCP servers",
             Step::Written { .. } | Step::Loaded { .. } => "Changing the MCP servers",
             Step::Plugins { .. } | Step::Read { .. } => "Reading the plugins",
             Step::MarketAdded => "Adding the marketplace",
             Step::Changed { .. } => "Changing the plugins",
+            Step::LoginAsked { .. } => "Logging in to the MCP server",
+            Step::Hooks { .. } => "Listing the hooks",
+            Step::HookWritten { .. } => "Changing the hook",
         }
     }
 }
 
 impl Session {
-    fn ask_engine(&mut self, link: &mut dyn Link, method: &str, params: Value, step: Step) {
+    pub(crate) fn ask_engine(&mut self, link: &mut dyn Link, method: &str, params: Value, step: Step) {
         let asked = link.request(method, params);
         self.sent.insert(asked, Sent::Extend(step));
     }
 
-    /// True when a `/mcp` or `/plugins` line has to wait its turn: no conversation is open yet, an
+    /// True when a `/mcp`, `/plugins` or `/hooks` line has to wait its turn: no conversation is open yet, an
     /// earlier one is not answered yet, or it changes something while a turn runs.
     pub(crate) fn holds(&self, line: &str) -> bool {
         let Some(command) = parse_command(line) else { return false };
         let changes = match command.name.as_str() {
             "mcp" => !matches!(parse_servers(&command.arg), Ok(ServerAsk::List) | Err(_)),
             "plugins" | "plugin" => !matches!(parse_plugins(&command.arg), Ok(PluginAsk::List(_)) | Err(_)),
+            "hooks" => !matches!(parse_hooks(&command.arg), Ok(HookAsk::List) | Err(_)),
             _ => return false,
         };
         self.thread.is_none() || self.extending() || (changes && self.busy)
@@ -78,6 +89,8 @@ impl Session {
         match ask {
             ServerAsk::List => self.list_servers(link, None),
             ServerAsk::Remove(name) => self.list_servers(link, Some(name)),
+            ServerAsk::Login(name) => self.login(link, &name),
+            ServerAsk::Logout(name) => self.logout(&name),
             ServerAsk::Add { name, entry } => {
                 let params = json!({ "keyPath": server_key(&name), "mergeStrategy": "replace", "value": entry });
                 self.ask_engine(link, "config/value/write", params, Step::Written { done: format!("Added the MCP server {name}.") });
@@ -138,7 +151,7 @@ impl Session {
     fn next_step(&mut self, link: &mut dyn Link, step: Step, outcome: Result<Value, String>) {
         let result = match outcome {
             Ok(result) => result,
-            Err(reason) => return self.fail(step.what(), &reason),
+            Err(reason) => return self.refused(&step, &reason),
         };
         match step {
             Step::Servers { remove: None } => self.say(&servers_text(&servers_from(&result))),
@@ -157,6 +170,9 @@ impl Session {
                 self.list_plugins(link, name, None);
             }
             Step::Changed { done } => self.plugins_changed(link, &done),
+            Step::LoginAsked { name } => self.login_address(&name, &result),
+            Step::Hooks { ask } => self.hooks_listed(link, ask, &result),
+            Step::HookWritten { done } => self.hook_written(link, &done),
         }
     }
 
@@ -188,8 +204,10 @@ impl Session {
     /// The plugin was read: install it, and say afterwards what it holds.
     fn install(&mut self, link: &mut dyn Link, name: &str, market: &str, path: &str, read: &Value) {
         let servers = read["plugin"]["mcpServers"].as_array().is_some_and(|servers| !servers.is_empty());
+        let hooks = read["plugin"]["hooks"].as_array().is_some_and(|hooks| !hooks.is_empty());
         let caution = if servers { "\nIts MCP servers are programs that run on this computer when a conversation starts." } else { "" };
-        let done = format!("Installed the plugin {name} from {market}: {}.{caution}", brings(read));
+        let trust = if hooks { "\nIts hooks do not run until you trust them: /hooks" } else { "" };
+        let done = format!("Installed the plugin {name} from {market}: {}.{caution}{trust}", brings(read));
         self.ask_engine(link, "plugin/install", json!({ "pluginName": name, "marketplacePath": path }), Step::Changed { done });
     }
 
@@ -210,7 +228,7 @@ impl Session {
         }
         let error = params["error"].as_str().unwrap_or("no reason was given");
         if params["failureReason"] == "reauthenticationRequired" || error.contains("not logged in") {
-            self.note(&format!("The MCP server {name} {NEEDS_LOGIN}, which Triton Code cannot do yet. Its tools are not there."));
+            self.note(&format!("The MCP server {name} {}", needs_login(&name)));
         } else {
             let reason = clip_end(error, 200);
             self.note(&format!("The MCP server {name} did not start: {reason}\n/mcp lists the servers; /mcp remove {name} removes this one."));

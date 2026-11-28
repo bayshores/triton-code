@@ -23,12 +23,16 @@ pub fn prompt_label(mode: Mode, theme: &Theme) -> String {
 /// A plan is not repeated here: the conversation above already shows it whole.
 pub fn approval_prompt(card: &Card, theme: &Theme) -> String {
     let title = theme.paint(Tone::Info, &theme.paint(Tone::Bold, &card.title));
-    let own = matches!(card.kind, CardKind::Plan | CardKind::Question);
-    let about = if own { &card.note } else { &card.summary };
+    let asked = matches!(card.kind, CardKind::Form | CardKind::Link);
+    let about = if asked || matches!(card.kind, CardKind::Plan | CardKind::Question) { &card.note } else { &card.summary };
     let head = if about.is_empty() { format!(" {title}") } else { format!(" {title} {} {about}", theme.paint(Tone::Grey, "·")) };
-    let mut rows = vec![head, format!(" {}", card.question)];
+    let mut rows = vec![head];
+    // What an MCP server asks is shown whole: nothing above repeats it.
+    rows.extend(card.body.iter().filter(|_| asked).map(|row| format!("  {row}")));
+    rows.push(format!(" {}", card.question));
     rows.extend(card.options.iter().enumerate().map(|(index, option)| format!("   {}. {option}", index + 1)));
-    let ask = theme.paint(Tone::Grey, &format!("answer 1-{} ›", card.options.len()));
+    let typed = format!("{} ›", card.entry);
+    let ask = theme.paint(Tone::Grey, &if card.entry.is_empty() { format!("answer 1-{} ›", card.options.len()) } else { typed });
     format!("\n{}\n {ask} ", rows.join("\n"))
 }
 

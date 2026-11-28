@@ -90,7 +90,7 @@ fn a_word_narrows_the_list_and_a_long_marketplace_is_cut() {
 fn with_no_marketplace_the_list_says_what_a_plugin_is_and_what_could_not_be_read() {
     let errors = market_errors(&json!({ "marketplaceLoadErrors": [{ "marketplacePath": "/m/marketplace.json", "message": "not valid" }] }));
     assert_eq!(errors, ["/m/marketplace.json: not valid"]);
-    let expected = "No plugin marketplaces yet. A plugin is a package of skills and MCP servers; a marketplace lists plugins.
+    let expected = "No plugin marketplaces yet. A plugin is a package of skills, MCP servers and hooks; a marketplace lists plugins.
 Could not read /m/marketplace.json: not valid
 Add one: /plugins market add <folder, owner/repo, or Git address>";
     assert_eq!(plugins_text(&[], "", &errors), expected);
@@ -103,5 +103,6 @@ fn what_a_plugin_holds_is_counted_and_its_servers_are_named() {
     let read = json!({ "plugin": { "skills": [{ "name": "dicekit:lucky" }], "mcpServers": ["plugdice", "more"] } });
     assert_eq!(brings(&read), "1 skill, 2 MCP servers (plugdice, more)");
     assert_eq!(brings(&json!({ "plugin": { "skills": [{}, {}], "mcpServers": [] } })), "2 skills");
-    assert_eq!(brings(&json!({ "plugin": {} })), "no skills and no MCP servers");
+    assert_eq!(brings(&json!({ "plugin": {} })), "no skills, no MCP servers and no hooks");
+    assert_eq!(brings(&json!({ "plugin": { "skills": [{}], "hooks": [{ "eventName": "stop", "key": "k" }] } })), "1 skill, 1 hook");
 }

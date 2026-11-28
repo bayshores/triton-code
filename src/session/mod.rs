@@ -5,6 +5,9 @@
 mod asks;
 mod events;
 mod extend;
+mod fill;
+mod hooked;
+mod login;
 mod slash;
 
 use std::collections::{HashMap, VecDeque};
@@ -33,6 +36,10 @@ pub enum Effect {
     SetView(String),
     /// Ask the gateway which models it has, then call `models_listed`.
     ListModels,
+    /// Open this web address in the user's browser.
+    Open(String),
+    /// Run the engine's command that forgets the login of this MCP server, then call `logged_out`.
+    Logout(String),
 }
 
 /// A skill the engine found.
@@ -117,6 +124,7 @@ pub struct Session {
     pub(crate) plan_fresh: bool,
     pub(crate) stopping: bool,
     pub(crate) failed_servers: Vec<String>,
+    pub(crate) logging_out: bool,
 }
 
 /// The command in a shell line ("" for a bare "!"), or `None` when the line is not one.
@@ -154,6 +162,7 @@ impl Session {
             plan_fresh: false,
             stopping: false,
             failed_servers: Vec::new(),
+            logging_out: false,
         }
     }
 
@@ -211,9 +220,9 @@ impl Session {
         self.busy || self.thread.is_none() || self.extending() || self.sent.values().any(|sent| *sent == Sent::Threads)
     }
 
-    /// True while a step of `/mcp` or `/plugins` waits for the engine's answer.
+    /// True while a step of `/mcp` or `/plugins` waits for the engine's answer, or a logout runs.
     pub(crate) fn extending(&self) -> bool {
-        self.sent.values().any(|sent| matches!(sent, Sent::Extend(_)))
+        self.logging_out || self.sent.values().any(|sent| matches!(sent, Sent::Extend(_)))
     }
 
     /// The typed lines that wait for the turn in progress to end, oldest first.

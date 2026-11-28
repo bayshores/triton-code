@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use triton_code::args::Mode;
 use triton_code::config::Config;
-use triton_code::engine::{engine_home, engine_program, launch_args, npm_entry};
+use triton_code::engine::{engine_home, engine_program, launch_args, logout_args, npm_entry};
 use triton_code::env::Env;
 
 fn config() -> Config {
@@ -22,6 +22,13 @@ fn the_engine_is_pointed_at_the_gateway_by_arguments_and_the_key_is_only_named()
     assert_eq!(args[0], "app-server");
     assert_eq!(args[1..5], ["-c", "model_provider=\"tritonai\"", "-c", "model=\"api-glm-5.3\""]);
     assert_eq!(args[6], "model_providers.tritonai={name=\"TritonAI\", base_url=\"https://x.edu/v1\", env_key=\"TRITONAI_API_KEY\", wire_api=\"responses\"}");
+}
+
+#[test]
+fn logins_of_mcp_servers_are_kept_in_the_engine_s_own_folder_and_logout_looks_there_too() {
+    let store = "mcp_oauth_credentials_store=\"file\"";
+    assert_eq!(launch_args(&config())[7..], ["-c", store]);
+    assert_eq!(logout_args("docs"), ["mcp", "logout", "docs", "-c", store]);
 }
 
 #[test]

@@ -22,6 +22,10 @@ fn nothing_or_list_lists_and_remove_names_a_server() {
     assert_eq!(parse_servers(""), Ok(ServerAsk::List));
     assert_eq!(parse_servers("list"), Ok(ServerAsk::List));
     assert_eq!(parse_servers("remove docs"), Ok(ServerAsk::Remove("docs".to_string())));
+    assert_eq!(parse_servers("login docs"), Ok(ServerAsk::Login("docs".to_string())));
+    assert_eq!(parse_servers("logout docs"), Ok(ServerAsk::Logout("docs".to_string())));
+    assert_eq!(parse_servers("login"), Err(USAGE.to_string()));
+    assert!(parse_servers("logout a;b").is_err_and(|error| error.contains("cannot be a server's name")));
     assert_eq!(parse_servers("remove"), Err(USAGE.to_string()));
     assert_eq!(parse_servers("add docs"), Err(USAGE.to_string()));
     assert_eq!(parse_servers("start docs"), Err(USAGE.to_string()));
@@ -57,7 +61,7 @@ fn a_value_is_never_taken_for_a_variable_and_a_name_has_no_dots() {
 #[test]
 fn the_engine_s_answer_becomes_servers_by_name_with_their_tools_and_their_trouble() {
     let result = json!({ "data": [
-        { "name": "web", "tools": { "ping": {} }, "pluginId": null, "toolsError": null, "authStatus": "bearerToken" },
+        { "name": "web", "tools": { "ping": {} }, "pluginId": null, "toolsError": null, "authStatus": "oAuth" },
         { "name": "coin", "tools": { "roll": {}, "flip": {} }, "pluginId": "coinkit@some-market", "toolsError": null, "authStatus": "unsupported" },
         { "name": "broken", "tools": {}, "pluginId": null, "toolsError": "MCP startup failed: No such file or directory (os error 2)", "authStatus": "unsupported" },
         { "name": "locked", "tools": {}, "pluginId": null, "toolsError": "MCP startup failed: handshaking", "authStatus": "notLoggedIn" },
@@ -66,12 +70,13 @@ fn the_engine_s_answer_becomes_servers_by_name_with_their_tools_and_their_troubl
     assert_eq!(servers.iter().map(|server| server.name.as_str()).collect::<Vec<_>>(), ["broken", "coin", "locked", "web"]);
     assert_eq!((servers[1].tools.clone(), servers[1].plugin.as_deref()), (vec!["flip".to_string(), "roll".to_string()], Some("coinkit")));
     assert_eq!(servers[0].trouble.as_deref(), Some("did not start: MCP startup failed: No such file or directory (os error 2)"));
-    assert_eq!(servers[2].trouble.as_deref(), Some("needs a login in a browser"));
+    assert_eq!(servers[2].trouble.as_deref(), Some("needs a login: /mcp login locked"));
+    assert!(servers[3].logged_in && !servers[2].logged_in);
     let expected = "MCP servers
   broken   did not start: MCP startup failed: No such file or director…
   coin     2 tools: flip, roll   (plugin coinkit)
-  locked   needs a login in a browser
-  web      1 tool: ping
+  locked   needs a login: /mcp login locked
+  web      1 tool: ping   (logged in)
 Add one:    /mcp add <name> <command> [arguments]
             /mcp add <name> <https address>
 Remove one: /mcp remove <name>";
@@ -82,6 +87,6 @@ Remove one: /mcp remove <name>";
 fn with_no_servers_the_list_says_what_one_is_and_how_to_add_it() {
     let text = servers_text(&[]);
     assert!(text.starts_with("No MCP servers yet. An MCP server gives the agent more tools.\nAdd one:"), "{text}");
-    let bare = Server { name: "quiet".to_string(), tools: Vec::new(), plugin: None, trouble: None };
+    let bare = Server { name: "quiet".to_string(), tools: Vec::new(), plugin: None, trouble: None, logged_in: false };
     assert!(servers_text(&[bare]).contains("  quiet   no tools\n"));
 }

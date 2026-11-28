@@ -72,6 +72,8 @@ pub struct Tui {
     esc_at: Option<u64>,
     exit_at: Option<u64>,
     asked_at: Option<u64>,
+    /// What was being typed when a field with a typed answer took the input; put back afterwards.
+    stash: Option<String>,
     busy_since: Option<u64>,
     ticks: usize,
     printer: Printer,
@@ -120,6 +122,13 @@ impl Tui {
         } else if self.asked_at.is_none() {
             (self.asked_at, self.choice) = (Some(now), 0);
         }
+        let typed = session.asking().is_some_and(|card| !card.entry.is_empty());
+        if typed && self.stash.is_none() {
+            self.stash = Some(self.editor.text());
+            self.editor.set_text("");
+        } else if !typed && self.stash.is_some() {
+            self.editor.set_text(&self.stash.take().unwrap_or_default());
+        }
     }
 
     /// One step of the animation.
@@ -159,6 +168,9 @@ impl Tui {
 
     /// Arrows move between the answers; the other keys pick one, once the guard time has passed.
     fn approval_key(&mut self, card: &Card, key: Key, session: &mut Session, link: &mut dyn Link, now: u64) {
+        if !card.entry.is_empty() {
+            return self.entry_key(key, session, link, now);
+        }
         let count = card.options.len().max(1);
         match key.press {
             Press::Up => return self.choice = (self.choice + count - 1) % count,
@@ -170,6 +182,21 @@ impl Tui {
             Press::Escape => session.refuse(link),
             Press::Return => session.answer(link, self.choice),
             Press::Char(digit @ '1'..='9') if (digit as usize - '1' as usize) < count => session.answer(link, digit as usize - '1' as usize),
+            _ => return,
+        }
+        self.asked_at = None;
+    }
+
+    /// A field whose answer is typed: the keys edit the line, Return sends it once the guard
+    /// time has passed, Escape and Ctrl+C cancel the form.
+    fn entry_key(&mut self, key: Key, session: &mut Session, link: &mut dyn Link, now: u64) {
+        match self.editor.apply_key(key) {
+            Edit::Submit if within(self.asked_at, now, GUARD_MS) => return self.asked_at = Some(now),
+            Edit::Submit => {
+                let text = self.editor.take_submit();
+                session.line(link, &text);
+            }
+            Edit::Interrupt | Edit::Escape => session.refuse(link),
             _ => return,
         }
         self.asked_at = None;

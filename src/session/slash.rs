@@ -34,6 +34,7 @@ impl Session {
             "skills" => self.skills_command(),
             "mcp" => self.mcp_command(link, &command.arg),
             "plugins" | "plugin" => self.plugins_command(link, &command.arg),
+            "hooks" => self.hooks_command(link, &command.arg),
             "copy" => self.copy_command(),
             "export" => self.export_command(&command.arg),
             "tui" => self.tui_command(&command.arg),

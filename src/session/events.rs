@@ -122,6 +122,8 @@ impl Session {
             }
             "turn/completed" => self.turn_ended(link),
             "mcpServer/startupStatus/updated" if params["status"] == "failed" => self.server_failed(params),
+            "mcpServer/oauthLogin/completed" => self.login_ended(link, params),
+            "hook/completed" => self.hook_ended(params),
             _ => {}
         }
     }

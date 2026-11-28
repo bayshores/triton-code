@@ -5,6 +5,7 @@ use triton_code::approval::{change_card, command_card, plan_card, tool_card};
 use triton_code::args::Mode;
 use triton_code::commands::MenuItem;
 use triton_code::dock::{Dock, DockState, Spot, build_dock, layout_input, list_matches};
+use triton_code::form::{Place, field_card, fields_from};
 use triton_code::rows::Ctx;
 use triton_code::theme::PLAIN;
 use triton_code::transcript::{ChangeKind, FileChange};
@@ -124,9 +125,9 @@ fn a_long_list_shows_a_window_that_follows_the_chosen_row() {
     let line = chars("/");
     let top = dock(&typed(&line));
     assert_eq!(top.list.map(|list| (list.start, list.count)), Some((0, 6)));
-    assert_eq!(top.lines[7], "    14 more · ↑↓ to move, or keep typing");
-    let down = dock(&DockState { menu: 11, ..typed(&line) });
-    assert_eq!(down.list.map(|list| (list.start, list.count)), Some((6, 6)));
+    assert_eq!(top.lines[7], "    15 more · ↑↓ to move, or keep typing");
+    let down = dock(&DockState { menu: 12, ..typed(&line) });
+    assert_eq!(down.list.map(|list| (list.start, list.count)), Some((7, 6)));
     assert!(down.lines[6].starts_with("  ▸ /config"));
 }
 
@@ -218,4 +219,28 @@ fn a_tool_s_approval_shows_what_the_tool_is_given_and_leaves_out_an_empty_previe
     let bare = tool_card(&json!({ "serverName": "dice", "_meta": { "tool_name": "roll", "tool_params": {} } }));
     let made = dock(&DockState { asking: Some(&bare), ..BASE });
     assert_eq!(&made.lines[2..4], [" Use tool", " Let dice run roll?"]);
+}
+
+#[test]
+fn a_typed_field_shows_what_to_type_and_the_line_being_typed() {
+    let field = fields_from(&json!({ "properties": { "name": { "type": "string", "title": "Your name" } }, "required": ["name"] })).remove(0);
+    let card = field_card(&field, &Place { server: "asker", message: "Please fill in the order.", at: (0, 1), picked: &[], trouble: "" });
+    let chars: Vec<char> = "Ada".chars().collect();
+    let made = dock(&DockState { asking: Some(&card), chars: &chars, cursor: 3, ..BASE });
+    let dashes = "╌".repeat(60);
+    let expected = [
+        "",
+        &format!("── answer {}", "─".repeat(50)),
+        " asker asks",
+        &dashes,
+        "  Please fill in the order.",
+        &dashes,
+        " Your name",
+        " Type the answer, then press enter.",
+        "ψ Ada",
+        "",
+        " enter confirm · esc cancels the form",
+    ];
+    assert_eq!(made.lines, expected);
+    assert_eq!((made.row, made.col, made.answers.len(), made.input.0), (8, 5, 0, 8));
 }

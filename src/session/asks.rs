@@ -4,19 +4,24 @@
 use serde_json::{Value, json};
 
 use super::Session;
-use crate::approval::{Answer, Card, change_card, command_card, decision_reply, plan_card, question_card, question_reply, tool_card, tool_reply};
+use super::fill::Filling;
+use crate::approval::{Answer, Card, change_card, command_card, decision_reply, plan_card, question_card, question_reply, tool_reply};
 use crate::protocol::{Link, refusal};
 use crate::transcript::{Act, FileChange, Item, PlanState, Quiet, Step};
 
 /// What is answered, and how the answer goes back.
 #[derive(Clone, Debug, PartialEq)]
-enum Wanted {
+pub(super) enum Wanted {
     /// A decision about the step with this id, answered to the engine's request.
     Decision { id: Value, item: String },
     /// Questions from the agent, asked one after the other; `picked` holds the answers so far.
     Questions { id: Value, questions: Vec<Value>, picked: Vec<(String, String)> },
     /// A decision about a tool of an MCP server, answered to the engine's request; `item` is its step.
     Tool { id: Value, item: String },
+    /// A form an MCP server sent, at one of its fields.
+    Form(Filling),
+    /// A yes or a no for an MCP server; `item` is its tool's step, and a yes opens `address` when there is one.
+    Agree { id: Value, item: String, address: Option<String> },
     /// Whether to carry out the plan; nothing waits for it in the engine.
     Plan,
 }
@@ -26,7 +31,7 @@ enum Wanted {
 pub struct Ask {
     /// What the dialog shows.
     pub card: Card,
-    wanted: Wanted,
+    pub(super) wanted: Wanted,
 }
 
 fn text<'a>(value: &'a Value, name: &str) -> &'a str {
@@ -41,7 +46,7 @@ impl Session {
 
     /// The engine asks something and waits.
     pub(crate) fn asked(&mut self, link: &mut dyn Link, id: Value, method: &str, params: &Value) {
-        let mut item = text(params, "itemId").to_string();
+        let item = text(params, "itemId").to_string();
         let ask = match method {
             "item/commandExecution/requestApproval" => Ask { card: command_card(params), wanted: Wanted::Decision { id, item: item.clone() } },
             "item/fileChange/requestApproval" => {
@@ -52,10 +57,7 @@ impl Session {
                 Some(ask) => ask,
                 None => return link.reply(&id, json!({ "answers": {} })),
             },
-            "mcpServer/elicitation/request" if params["_meta"]["codex_approval_kind"] == "mcp_tool_call" => {
-                item = self.tool_step(&format!("{}.{}", text(params, "serverName"), text(&params["_meta"], "tool_name")));
-                Ask { card: tool_card(params), wanted: Wanted::Tool { id, item: item.clone() } }
-            }
+            "mcpServer/elicitation/request" => return self.server_asks(link, id, params),
             _ => return self.cannot_show(link, &id, method),
         };
         self.log.asking(&item, true);
@@ -63,7 +65,7 @@ impl Session {
     }
 
     /// A request Triton has no dialog for is refused, and said so.
-    fn cannot_show(&mut self, link: &mut dyn Link, id: &Value, method: &str) {
+    pub(super) fn cannot_show(&mut self, link: &mut dyn Link, id: &Value, method: &str) {
         link.reply(id, refusal(method));
         self.note(&format!("The engine asked for something Triton Code cannot show yet ({method}); it was refused."));
     }
@@ -87,8 +89,11 @@ impl Session {
         self.asks.push_back(Ask { card: plan_card(&self.plan), wanted: Wanted::Plan });
     }
 
-    /// Which answer a typed line picks: its number, or yes; anything else refuses.
+    /// Which answer a typed line picks: its number, or yes; anything else refuses. For a field that is typed, the line is the answer.
     pub(crate) fn answer_line(&mut self, link: &mut dyn Link, line: &str) {
+        if self.asking().is_some_and(|card| !card.entry.is_empty()) {
+            return self.typed_answer(link, line);
+        }
         let key = line.trim().to_lowercase();
         match key.parse::<usize>() {
             Ok(number) if number >= 1 => self.answer(link, number - 1),
@@ -113,6 +118,8 @@ impl Session {
             Wanted::Decision { ref id, ref item } => self.decide(link, id, item, &ask.card, answer),
             Wanted::Questions { id, questions, picked } => self.pick(link, id, questions, picked, (&ask.card, answer, choice)),
             Wanted::Tool { ref id, ref item } => self.decide_tool(link, id, item, answer),
+            Wanted::Form(filling) => self.fill(link, filling, answer, choice),
+            Wanted::Agree { id, item, address } => self.agree(link, (&id, &item), address, answer),
             Wanted::Plan => self.start_plan(link, answer),
         }
     }
@@ -133,9 +140,10 @@ impl Session {
         link.reply(id, tool_reply(answer));
     }
 
-    /// The id of the newest step that is this tool ("server.tool") and has no result yet; "" when there is none.
-    fn tool_step(&self, tool: &str) -> String {
-        let running = |step: &Step| step.outcome.is_none() && matches!(&step.act, Act::Tool { name } if name.split(' ').next() == Some(tool));
+    /// The id of the newest step that is a tool of an MCP server, has no result yet, and whose
+    /// name ("server.tool") `is` the one looked for; "" when there is none.
+    pub(super) fn running_tool(&self, is: impl Fn(&str) -> bool) -> String {
+        let running = |step: &Step| step.outcome.is_none() && matches!(&step.act, Act::Tool { name } if is(name.split(' ').next().unwrap_or_default()));
         let found = |item: &Item| match item {
             Item::Step(step) if running(step) => Some(step.id.clone()),
             _ => None,

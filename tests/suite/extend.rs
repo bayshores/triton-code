@@ -45,15 +45,6 @@ fn saying_no_to_a_tool_declines_it_and_marks_the_step_refused() {
 }
 
 #[test]
-fn a_form_an_mcp_server_wants_filled_in_is_declined_in_the_form_s_own_terms() {
-    let (mut session, mut link) = open("extend-form", Mode::Supervised);
-    let params = json!({ "serverName": "docs", "mode": "form", "message": "Your name?", "requestedSchema": { "type": "object" } });
-    session.incoming(&mut link, Incoming::Ask { id: json!(9), method: "mcpServer/elicitation/request".to_string(), params });
-    assert_eq!(link.replies, [(json!(9), json!({ "action": "decline" }))]);
-    assert!(session.asking().is_none() && said(&session).contains("cannot show yet"));
-}
-
-#[test]
 fn mcp_lists_the_servers_with_their_tools() {
     let (mut session, mut link) = open("extend-mcp-list", Mode::Auto);
     session.line(&mut link, "/mcp");
@@ -196,7 +187,7 @@ fn a_server_that_does_not_start_is_said_once() {
     let locked = json!({ "name": "cloud", "status": "failed", "error": "The cloud MCP server is not logged in. Run `codex mcp login cloud`." });
     notice(&mut session, &mut link, "mcpServer/startupStatus/updated", locked);
     let text = said(&session);
-    assert!(text.contains("The MCP server cloud needs a login in a browser, which Triton Code cannot do yet") && !text.contains("codex mcp login"), "{text}");
+    assert!(text.contains("The MCP server cloud needs a login: /mcp login cloud") && !text.contains("codex mcp login"), "{text}");
 }
 
 #[test]

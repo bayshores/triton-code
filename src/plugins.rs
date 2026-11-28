@@ -1,5 +1,5 @@
 //! Plugins: what `/plugins` understands and how plugins are listed. A plugin is
-//! a package of skills and MCP servers; a marketplace is a folder or a Git
+//! a package of skills, MCP servers and hooks; a marketplace is a folder or a Git
 //! repository that lists plugins.
 
 use serde_json::Value;
@@ -11,7 +11,7 @@ pub const USAGE: &str = "/plugins                              list the plugins
 /plugins remove <name>                remove one
 /plugins market add <source>          add a marketplace: a folder, owner/repo, or a Git address
 /plugins market remove <name>         remove a marketplace
-A plugin is a package of skills and MCP servers. A marketplace lists plugins.";
+A plugin is a package of skills, MCP servers and hooks. A marketplace lists plugins.";
 
 /// How many plugins that are not installed are listed for one marketplace.
 const SHOWN: usize = 12;
@@ -129,7 +129,7 @@ pub fn plugins_text(markets: &[Market], word: &str, errors: &[String]) -> String
     let more = "More plugins: /plugins market add <folder, owner/repo, or Git address>";
     let unread: Vec<String> = errors.iter().map(|error| format!("Could not read {error}")).collect();
     if markets.is_empty() {
-        let none = "No plugin marketplaces yet. A plugin is a package of skills and MCP servers; a marketplace lists plugins.";
+        let none = "No plugin marketplaces yet. A plugin is a package of skills, MCP servers and hooks; a marketplace lists plugins.";
         return std::iter::once(none.to_string()).chain(unread).chain([more.replace("More plugins", "Add one")]).collect::<Vec<_>>().join("\n");
     }
     let blocks: Vec<String> = markets.iter().filter_map(|market| market_rows(market, word)).collect();
@@ -164,7 +164,7 @@ fn market_rows(market: &Market, word: &str) -> Option<String> {
 }
 
 /// What a plugin holds, from the engine's answer to `plugin/read`: for example
-/// "1 skill, 2 MCP servers (docs, search)".
+/// "1 skill, 2 MCP servers (docs, search), 1 hook".
 pub fn brings(read: &Value) -> String {
     let plugin = &read["plugin"];
     let many = |name: &str| plugin[name].as_array().map_or(0, Vec::len);
@@ -177,5 +177,8 @@ pub fn brings(read: &Value) -> String {
     if !servers.is_empty() {
         parts.push(format!("{} ({})", counted(servers.len(), "MCP server"), servers.join(", ")));
     }
-    if parts.is_empty() { "no skills and no MCP servers".to_string() } else { parts.join(", ") }
+    if many("hooks") > 0 {
+        parts.push(counted(many("hooks"), "hook"));
+    }
+    if parts.is_empty() { "no skills, no MCP servers and no hooks".to_string() } else { parts.join(", ") }
 }

@@ -1,0 +1,8 @@
+{
+  "name": "triton-test-mcp",
+  "version": "1.0.0",
+  "description": "A stand-in MCP server for the checks: one tool, no network.",
+  "private": true,
+  "type": "module",
+  "bin": { "triton-test-mcp": "server.mjs" }
+}

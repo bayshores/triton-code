@@ -98,11 +98,13 @@ switches to full.
 The interface takes the whole screen. `/tui default` keeps the conversation in
 the terminal's own scrollback instead; `/tui fullscreen` switches back.
 
-## MCP servers and plugins
+## MCP servers, plugins and hooks
 
 An MCP server is a program, or an address on the web, that gives the agent
-more tools. A plugin is a package of skills and MCP servers. A marketplace is
-a folder or a Git repository that lists plugins.
+more tools. A plugin is a package of skills, MCP servers and hooks. A hook is
+a command that a plugin runs by itself at a certain moment, for example each
+time you send a message. A marketplace is a folder or a Git repository that
+lists plugins.
 
 | Command | What it does |
 |---|---|
@@ -110,24 +112,44 @@ a folder or a Git repository that lists plugins.
 | `/mcp add <name> <command> [arguments]` | add a program on this computer |
 | `/mcp add <name> <https address>` | add a server on the web |
 | `/mcp remove <name>` | remove one |
+| `/mcp login <name>` | log in to a server on the web, in your browser |
+| `/mcp logout <name>` | forget that login |
 | `/plugins` | list the plugins; `/plugins <word>` looks for one by name |
 | `/plugins market add <source>` | add a marketplace: a folder, `owner/repo`, or a Git address |
 | `/plugins add <name>` | install a plugin |
 | `/plugins remove <name>` | remove one |
+| `/hooks` | list the hooks, each with its number |
+| `/hooks trust <number>` | let a hook run |
+| `/hooks untrust <number>` | stop it again |
 
 - **Secrets stay in your environment.** `/mcp add docs --env DOCS_KEY node server.js`
   hands the program your variable `DOCS_KEY`; `--token-env NAME` before an
   address names the variable that holds its access token. Only the name is
   written down, never the value.
-- **Tools ask first.** In `supervised` and `edits` mode a tool of an MCP
-  server asks before it runs; you can allow it once, for the session, or for
-  good. In `auto` and `full` mode it runs without asking you.
+- **Login in a browser.** A server on the web that wants a login is listed
+  with `needs a login`. `/mcp login <name>` opens your browser (or the program
+  named in `BROWSER`) and prints the address too. The server's login token is
+  kept in `~/.triton-code/codex/.credentials.json` (on macOS, where this was
+  measured, readable by you only), and not in the system keychain. `/mcp logout <name>` deletes it. Your TritonAI
+  key is still never written anywhere.
+- **Tools ask first.** In `supervised`, `edits` and `plan` mode a tool of an
+  MCP server asks before it runs; you can allow it once, for the session, or
+  for good. In `auto` and `full` mode it runs without asking you.
+- **A server can ask you something.** It can send a form, which is asked one
+  field at a time, or ask to open a web address, which is opened only when you
+  say yes and only when it starts with `http://` or `https://`. `esc` cancels.
+  In `full` mode the engine declines these itself and you are not asked.
+- **Hooks run only when you trust them.** A new hook does not run. `/hooks`
+  shows its command; read it, then `/hooks trust <number>`. A change counts
+  for conversations started afterwards (`/clear` starts one). A hook that
+  changed after you trusted it stops until you trust it again.
 - **Both plugin formats load.** Marketplaces written for Codex
   (`.agents/plugins/marketplace.json`) and for Claude Code
-  (`.claude-plugin/marketplace.json`) both work. From a plugin, its skills and
-  its MCP servers are used.
-- **Not built yet:** MCP servers that want a login in a browser. They are
-  listed, but their tools are not there.
+  (`.claude-plugin/marketplace.json`) both work. From a plugin, its skills,
+  its MCP servers and its hooks are used.
+- **Not read: a Claude Code plugin's `commands/` and `agents/` folders.** The
+  engine does not load them, so such a plugin's slash commands and helper
+  agents are missing here. Its skills, MCP servers and hooks work.
 
 ## Settings and files
 
@@ -142,7 +164,8 @@ a folder or a Git repository that lists plugins.
 Triton Code keeps its files in `~/.triton-code`: `triton.json` (the saved mode,
 model and view; `/config` explains each value), the inputs you typed, and
 `codex/`, the engine's own folder with the saved conversations, the MCP
-servers and the plugins. It does not read or change `~/.codex`.
+servers, their logins, the plugins and the trusted hooks. It does not read or
+change `~/.codex`.
 
 The agent reads an `AGENTS.md` file in your project at the start of each
 conversation; `/init` asks it to write one.
@@ -161,7 +184,8 @@ conversation; `/init` asks it to write one.
 - **Skills.** The engine also loads skills from `~/.agents/skills` if you have
   that folder; their names and descriptions are sent to the model.
 - **Plugins are other people's programs.** A plugin's MCP servers run on your
-  computer when a conversation starts. Install only what you trust. The engine
+  computer when a conversation starts, and a hook you trusted runs without
+  asking. Install only what you trust. The engine
   also downloads OpenAI's public plugin catalog, which `/plugins` lists as
   `openai-api-curated`.
 - **Auto mode.** A second model decides what may run. It can be wrong. Use

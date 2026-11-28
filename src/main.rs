@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event as TermEvent};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use triton_code::args::{Flags, Mode, parse_args, usage_text};
+use triton_code::browser::open_address;
 use triton_code::clipboard::copy_text;
 use triton_code::clock::{now_ms, utc_offset};
 use triton_code::config::read_settings;
 use triton_code::config::{Config, KEY_NAME, load_config};
-use triton_code::engine::Engine;
+use triton_code::engine::{Engine, log_out};
 use triton_code::env::Env;
 use triton_code::fault::Fault;
 use triton_code::keys::{editor_key, mouse_event};
@@ -110,6 +111,15 @@ impl Place<'_> {
         });
     }
 
+    /// Run the engine's logout command on another thread; what it printed comes back as an event.
+    fn log_out(&self, sender: &mpsc::Sender<Event>, name: String) {
+        let (config, env, sender) = (self.config.clone(), self.env.clone(), sender.clone());
+        std::thread::spawn(move || {
+            let outcome = log_out(&config, &env, &name);
+            let _ = sender.send(Event::LoggedOut(name, outcome));
+        });
+    }
+
     /// Do what the session asked of the interface. Returns the last words when it is time to leave.
     fn carry_out(&self, session: &mut Session, sender: &mpsc::Sender<Event>, out: &mut dyn Write) -> Option<String> {
         let mut farewell = None;
@@ -118,6 +128,10 @@ impl Place<'_> {
                 Effect::Quit(text) => farewell = Some(text),
                 Effect::Copy(text) => copy_text(&text, out),
                 Effect::ListModels => self.list_models(sender),
+                Effect::Open(address) => {
+                    open_address(self.env, &address);
+                }
+                Effect::Logout(name) => self.log_out(sender, name),
                 Effect::SetView(_) => {}
             }
         }
@@ -164,6 +178,8 @@ enum Event {
     Terminal(TermEvent),
     /// The gateway's answer to "which models are there".
     Models(Result<Vec<String>, String>),
+    /// The engine's logout command ended, for this MCP server.
+    LoggedOut(String, Result<String, String>),
 }
 
 /// Read the input's lines on their own thread, so the engine's lines are not held up.
@@ -197,6 +213,7 @@ fn plain(place: &Place, flags: &Flags) -> Result<i32, Fault> {
             }
             Event::InputEnd => ended = true,
             Event::Models(models) => session.models_listed(models),
+            Event::LoggedOut(name, outcome) => session.logged_out(&mut engine, &name, outcome),
             Event::Terminal(_) => {}
         }
         if ended {
@@ -331,6 +348,7 @@ fn live_event(event: Event, tui: &mut Tui, session: &mut Session, engine: &mut E
         Event::Terminal(TermEvent::Paste(text)) => tui.paste(&text),
         Event::Terminal(TermEvent::Resize(..)) => tui.resized(),
         Event::Models(models) => session.models_listed(models),
+        Event::LoggedOut(name, outcome) => session.logged_out(engine, &name, outcome),
         Event::Terminal(_) | Event::Line(_) | Event::InputEnd => {}
     }
 }

@@ -55,13 +55,32 @@ pub fn engine_home(config: &Config) -> PathBuf {
     config.home.join("codex")
 }
 
+/// Where the engine keeps the logins of MCP servers: in a file in its own
+/// folder. Its other choice, the system's keychain, is shared with the user's
+/// own Codex, whose logins Triton must not read, replace or remove.
+const LOGIN_STORE: &str = "mcp_oauth_credentials_store=\"file\"";
+
+/// The arguments of the engine's own command that forgets the login of the MCP server `name`.
+pub fn logout_args(name: &str) -> Vec<String> {
+    ["mcp", "logout", name, "-c", LOGIN_STORE].map(String::from).to_vec()
+}
+
+/// Forget the login of the MCP server `name`: what the engine's command printed, or why it failed.
+pub fn log_out(config: &Config, env: &Env, name: &str) -> Result<String, String> {
+    let (program, first) = engine_program(env, cfg!(windows));
+    let ran = Command::new(program).args(first).args(logout_args(name)).env("CODEX_HOME", engine_home(config)).stdin(Stdio::null()).output();
+    let output = ran.map_err(|error| format!("The engine's logout command could not start: {error}"))?;
+    let last = |bytes: &[u8]| String::from_utf8_lossy(bytes).lines().rfind(|line| !line.trim().is_empty()).unwrap_or_default().trim().to_string();
+    if output.status.success() { Ok(last(&output.stdout)) } else { Err(last(&output.stderr)) }
+}
+
 /// The arguments that start the engine pointed at the gateway. Nothing is
 /// written to a settings file, and the key is named, not passed.
 pub fn launch_args(config: &Config) -> Vec<String> {
     let quoted = |text: &str| Value::from(text).to_string();
     let address = quoted(&format!("{}/v1", config.base_url));
     let entry = format!("model_providers.{PROVIDER}={{name=\"TritonAI\", base_url={address}, env_key=\"{KEY_NAME}\", wire_api=\"responses\"}}");
-    let settings = [format!("model_provider=\"{PROVIDER}\""), format!("model={}", quoted(&config.model)), entry];
+    let settings = [format!("model_provider=\"{PROVIDER}\""), format!("model={}", quoted(&config.model)), entry, LOGIN_STORE.to_string()];
     let mut args = vec!["app-server".to_string()];
     for setting in settings {
         args.extend(["-c".to_string(), setting]);

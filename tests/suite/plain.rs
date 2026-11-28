@@ -29,6 +29,13 @@ fn an_approval_is_a_numbered_question_and_a_plan_is_not_repeated() {
     let plan = approval_prompt(&plan_card("# Steps\n1. Read\n2. Write"), &PLAIN);
     assert!(plan.starts_with("\n Plan ready") && !plan.contains("# Steps"));
     assert!(plan.ends_with("\n Start on this plan?\n   1. Yes, in auto mode\n   2. Yes, in edits mode\n   3. No, keep planning\n answer 1-3 › "));
+    let field = triton_code::form::fields_from(&json!({ "properties": { "name": { "type": "string" } }, "required": ["name"] })).remove(0);
+    let place = triton_code::form::Place { server: "asker", message: "Fill in\nthe order.", at: (0, 2), picked: &[], trouble: "" };
+    let typed = approval_prompt(&triton_code::form::field_card(&field, &place), &PLAIN);
+    assert_eq!(typed, "\n asker asks · Field 1 of 2\n  Fill in\n  the order.\n name\n Type the answer, then press enter. › ");
+    let link = approval_prompt(&triton_code::form::link_card("asker", "Confirm the order.", "https://example.com/pay", false), &PLAIN);
+    let question = "Open this address in a browser yourself, then answer. Go on?";
+    assert_eq!(link, format!("\n asker asks\n  Confirm the order.\n  https://example.com/pay\n {question}\n   1. Yes\n   2. No\n answer 1-2 › "));
 }
 
 fn session(name: &str) -> (Session, FakeLink) {

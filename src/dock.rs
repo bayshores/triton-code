@@ -146,7 +146,7 @@ pub fn list_matches(text: &str, skills: &[MenuItem]) -> Vec<MenuItem> {
 pub fn build_dock(state: &DockState, ctx: &Ctx) -> Dock {
     let room = ctx.width.max(20);
     if let Some(card) = state.asking {
-        return approval_dock(card, state.choice, room, ctx);
+        return approval_dock(card, state, room, ctx);
     }
     let shell = state.chars.first() == Some(&'!');
     let mut lines = queued_rows(state.queued, room, ctx);
@@ -160,11 +160,16 @@ pub fn build_dock(state: &DockState, ctx: &Ctx) -> Dock {
     let prompt = if shell { ctx.theme.paint(Tone::Shell, "!") } else { ctx.theme.paint(Tone::Accent, PROMPT) };
     let top = lines.len() + 1;
     lines.push(rule.clone());
-    lines.extend(rows.iter().enumerate().map(|(index, row)| if index == 0 { format!("{prompt}{}", row.trim_start_matches(PROMPT)) } else { row.clone() }));
+    lines.extend(prompted(&rows, &prompt));
     lines.push(rule);
     lines.extend(below_rows(state, room, ctx));
     let at = spots[state.cursor.min(state.chars.len())];
     Dock { lines, row: top + at.row, col: at.col, list, input: (top, spots), answers: Vec::new() }
+}
+
+/// The rows of the input, the first with the prompt in its color.
+fn prompted(rows: &[String], prompt: &str) -> Vec<String> {
+    rows.iter().enumerate().map(|(index, row)| if index == 0 { format!("{prompt}{}", row.trim_start_matches(PROMPT)) } else { row.clone() }).collect()
 }
 
 /// Messages typed during the turn, then when they will be sent.
@@ -275,9 +280,43 @@ fn help_rows(room: usize, ctx: &Ctx) -> Vec<String> {
 }
 
 /// The approval: a rule, what the action is, a preview between dashed rules, the question and the answers.
-fn approval_dock(card: &Card, choice: usize, room: usize, ctx: &Ctx) -> Dock {
+fn approval_dock(card: &Card, state: &DockState, room: usize, ctx: &Ctx) -> Dock {
+    let (theme, choice) = (&ctx.theme, state.choice);
+    let mut lines = approval_head(card, room, ctx);
+    lines.extend(question_rows(card, room, ctx));
+    if !card.entry.is_empty() {
+        return entry_dock(card, state, lines, room, ctx);
+    }
+    let mut answers = Vec::new();
+    for (index, label) in card.options.iter().enumerate() {
+        answers.push(lines.len());
+        let detail = card.details.get(index).map_or("", String::as_str);
+        lines.extend(answer_rows(label, detail, index, index == choice, room, ctx));
+    }
+    lines.push(String::new());
+    lines.push(theme.paint(Tone::Grey, &clip_width(" ↑↓ choose · enter confirm · 1-9 pick · esc says no", room)));
+    let row = answers.get(choice.min(answers.len().saturating_sub(1))).copied().unwrap_or(0);
+    Dock { lines, row, col: 0, list: None, input: (0, Vec::new()), answers }
+}
+
+/// A field whose answer is typed: what to type, the line being typed, and the keys.
+fn entry_dock(card: &Card, state: &DockState, mut lines: Vec<String>, room: usize, ctx: &Ctx) -> Dock {
+    let grey = |text: &str| ctx.theme.paint(Tone::Grey, text);
+    lines.extend(wrap_words(&card.entry, room.saturating_sub(2).max(10), 0).split('\n').map(|row| grey(&format!(" {row}"))));
+    let (rows, spots) = layout_input(state.chars, room, 0);
+    let top = lines.len();
+    lines.extend(prompted(&rows, &ctx.theme.paint(Tone::Accent, PROMPT)));
+    lines.push(String::new());
+    lines.push(grey(&clip_width(" enter confirm · esc cancels the form", room)));
+    let at = spots[state.cursor.min(state.chars.len())];
+    Dock { lines, row: top + at.row, col: at.col, list: None, input: (top, spots), answers: Vec::new() }
+}
+
+/// The top of an approval: a rule, the heading, the grey line under it, and the preview between dashed rules.
+fn approval_head(card: &Card, room: usize, ctx: &Ctx) -> Vec<String> {
     let theme = &ctx.theme;
-    let rule = format!("── approve {}", "─".repeat(room.saturating_sub(11)));
+    let word = if card.kind == CardKind::Form { "answer" } else { "approve" };
+    let rule = format!("── {word} {}", "─".repeat(room.saturating_sub(word.len() + 4)));
     let mut lines = vec![String::new(), theme.paint(Tone::Warn, &rule), format!(" {}", theme.paint(Tone::Bold, &clip_width(&card.title, room - 2)))];
     if !card.note.is_empty() {
         lines.push(format!(" {}", theme.paint(Tone::Grey, &clip_width(&card.note, room - 2))));
@@ -289,17 +328,7 @@ fn approval_dock(card: &Card, choice: usize, room: usize, ctx: &Ctx) -> Dock {
         lines.extend(preview);
         lines.push(dashes);
     }
-    lines.extend(question_rows(card, room, ctx));
-    let mut answers = Vec::new();
-    for (index, label) in card.options.iter().enumerate() {
-        answers.push(lines.len());
-        let detail = card.details.get(index).map_or("", String::as_str);
-        lines.extend(answer_rows(label, detail, index, index == choice, room, ctx));
-    }
-    lines.push(String::new());
-    lines.push(theme.paint(Tone::Grey, &clip_width(" ↑↓ choose · enter confirm · 1-9 pick · esc says no", room)));
-    let row = answers.get(choice.min(answers.len().saturating_sub(1))).copied().unwrap_or(0);
-    Dock { lines, row, col: 0, list: None, input: (0, Vec::new()), answers }
+    lines
 }
 
 /// The question, wrapped, with the file it names in bold.

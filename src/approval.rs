@@ -40,6 +40,10 @@ pub enum CardKind {
     Question,
     /// A tool of an MCP server.
     Tool,
+    /// A field of a form an MCP server sent.
+    Form,
+    /// A web address an MCP server asks to open.
+    Link,
 }
 
 /// An approval dialog.
@@ -69,14 +73,18 @@ pub struct Card {
     pub details: Vec<String>,
     /// What the engine wants back for `Answer::Always`.
     pub always: Option<Value>,
+    /// For an answer that is typed, not picked: what to type. Empty otherwise.
+    pub entry: String,
 }
 
 const PREVIEW_ROWS: usize = 10;
 
-fn card(kind: CardKind, title: &str, question: &str) -> Card {
+/// A dialog with this heading and question, and nothing else yet.
+pub(crate) fn card(kind: CardKind, title: &str, question: &str) -> Card {
     let (summary, title, question) = (String::new(), title.to_string(), question.to_string());
     let (body, files, options, answers, details) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    Card { summary, kind, title, note: String::new(), body, files, question, subject: String::new(), options, answers, details, always: None }
+    let (note, subject, entry) = (String::new(), String::new(), String::new());
+    Card { summary, kind, title, note, body, files, question, subject, options, answers, details, always: None, entry }
 }
 
 fn text<'a>(value: &'a Value, name: &str) -> &'a str {
