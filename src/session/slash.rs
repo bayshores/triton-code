@@ -120,7 +120,8 @@ impl Session {
         if self.skills.is_empty() {
             return self.say("No skills found. A skill is a folder with a SKILL.md in the skills folder of Triton Code's engine home.");
         }
-        let rows: Vec<String> = self.skills.iter().map(|skill| format!("${:<22} {}", skill.name, crate::paths::clip_end(&skill.about, 80))).collect();
+        let row = |skill: &super::Skill| crate::paths::clip_end(&format!("${}  {}", skill.name, skill.about.replace('\n', " ")), 74);
+        let rows: Vec<String> = self.skills.iter().map(row).collect();
         self.say(&format!("{}\nStart a message with $name to use one.", rows.join("\n")));
     }
 

@@ -39,12 +39,26 @@ impl Session {
                 Some(id) => self.resume(link, id),
                 None => self.fresh(link),
             },
-            (Sent::Threads, Ok(result)) => self.threads_listed(&result),
+            (Sent::Threads, Ok(result)) => {
+                self.threads_listed(&result);
+                self.release(link);
+            }
             (Sent::Skills, Ok(result)) => self.skills = skills_from(&result),
             (Sent::Other(_), Ok(_)) => {}
             (Sent::Skills, Err(_)) => {}
-            (Sent::Newest | Sent::Open { .. }, Err(reason)) => self.fail("Opening the conversation", &reason),
-            (Sent::Threads, Err(reason)) => self.fail("Listing the conversations", &reason),
+            (Sent::Open { resumed: true }, Err(reason)) => {
+                self.fail("Resuming the conversation", &reason);
+                self.note("A fresh conversation is started instead.");
+                self.fresh(link);
+            }
+            (Sent::Newest | Sent::Open { .. }, Err(reason)) => {
+                self.fail("Opening the conversation", &reason);
+                self.quit();
+            }
+            (Sent::Threads, Err(reason)) => {
+                self.fail("Listing the conversations", &reason);
+                self.release(link);
+            }
             (Sent::Other(what), Err(reason)) => self.request_failed(link, what, &reason),
         }
     }
@@ -88,7 +102,7 @@ impl Session {
         if self.listed.is_empty() {
             return self.say("No conversations saved for this folder yet.");
         }
-        let line = |(index, (id, preview)): (usize, &(String, String))| format!("{}. {}  ({id})", index + 1, crate::paths::clip_end(preview.lines().next().unwrap_or_default(), 70));
+        let line = |(index, (id, preview)): (usize, &(String, String))| format!("{}. {}  ({id})", index + 1, crate::paths::clip_end(preview.lines().next().unwrap_or_default(), 32));
         let rows: Vec<String> = self.listed.iter().enumerate().map(line).collect();
         self.say(&format!("{}\nRun: /resume <number>", rows.join("\n")));
     }

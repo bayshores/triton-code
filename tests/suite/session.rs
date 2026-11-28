@@ -124,7 +124,7 @@ fn a_message_that_starts_with_a_skill_s_name_carries_the_skill() {
     let input = &link.requests[2].1["input"];
     assert_eq!(input[1], json!({ "type": "skill", "name": "tide-word", "path": "/skills/tide-word/SKILL.md" }));
     session.line(&mut link, "/skills");
-    assert!(said(&session).contains("$tide-word"));
+    assert!(said(&session).contains("└ $tide-word  Gives the tide word.\n  Start a message with $name to use one."));
 }
 
 #[test]
@@ -267,7 +267,9 @@ fn resume_lists_this_folder_s_conversations_and_goes_back_to_one_by_number() {
     let (mut session, mut link) = open("session-resume", Mode::Supervised);
     session.line(&mut link, "/resume");
     assert_eq!(link.requests[2], ("thread/list".to_string(), json!({ "cwd": "/work", "limit": 10 })));
+    assert!(session.must_wait());
     answer(&mut session, &mut link, 3, json!({ "data": [{ "id": "old-1", "preview": "Fix the parser\nmore" }, { "id": "old-2", "preview": "Write tests" }] }));
+    assert!(!session.must_wait());
     assert!(said(&session).contains("└ 1. Fix the parser  (old-1)\n  2. Write tests  (old-2)\n  Run: /resume <number>"));
     session.line(&mut link, "/resume 9");
     assert!(said(&session).contains("no conversation 9; run /resume to see the list"));

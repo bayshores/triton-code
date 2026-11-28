@@ -175,9 +175,10 @@ impl Session {
         }
     }
 
-    /// True while a line for the engine cannot be sent: a turn runs, or no conversation is open yet.
-    pub(crate) fn must_wait(&self) -> bool {
-        self.busy || self.thread.is_none()
+    /// True while a line for the engine cannot be sent: a turn runs, no
+    /// conversation is open yet, or the list of conversations is on its way.
+    pub fn must_wait(&self) -> bool {
+        self.busy || self.thread.is_none() || self.sent.values().any(|sent| *sent == Sent::Threads)
     }
 
     /// How many typed lines wait for the turn in progress to end.
@@ -236,6 +237,17 @@ impl Session {
         let asked = link.request("turn/interrupt", json!({ "threadId": thread, "turnId": turn }));
         self.sent.insert(asked, Sent::Other("Stopping the turn"));
         true
+    }
+
+    /// No more lines will come, because the input was a pipe and it ended:
+    /// refuse what is asked, and leave once nothing runs or waits.
+    pub fn drain(&mut self, link: &mut dyn Link) {
+        while !self.asks.is_empty() {
+            self.refuse(link);
+        }
+        if !self.must_wait() && self.waiting.is_empty() && !self.done {
+            self.quit();
+        }
     }
 
     /// Shift+Tab: the next mode in the loop.
