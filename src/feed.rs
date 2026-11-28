@@ -30,6 +30,13 @@ pub struct FeedState {
 /// The most rows of a user's shell command shown in the conversation.
 const SHELL_ROWS: usize = 20;
 
+impl FeedState {
+    /// Tokens used since the turn in progress started.
+    pub fn turn_tokens(&self) -> u64 {
+        self.tokens.saturating_sub(self.tokens_before)
+    }
+}
+
 fn text<'a>(value: &'a Value, name: &str) -> &'a str {
     value[name].as_str().unwrap_or_default()
 }

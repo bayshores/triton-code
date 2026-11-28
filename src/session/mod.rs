@@ -1,0 +1,287 @@
+//! The session: where typed lines go, what the engine's lines do, and what the
+//! interface is told to do. It holds no terminal and no process, so it is
+//! tested with a link that only records what it is sent.
+
+mod asks;
+mod events;
+mod slash;
+
+use std::collections::{HashMap, VecDeque};
+
+use serde_json::json;
+
+use crate::args::Mode;
+use crate::config::{Config, Settings, write_settings};
+use crate::feed::FeedState;
+use crate::modes::next_mode;
+use crate::protocol::{Link, thread_start, turn_start};
+use crate::theme::Tone;
+use crate::transcript::{BannerInfo, Collapse, Transcript};
+use crate::words::{Word, pick_word};
+
+pub use asks::Ask;
+
+/// Something the interface must do for the session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Leave, and put this text on the terminal afterwards.
+    Quit(String),
+    /// Put this text on the clipboard.
+    Copy(String),
+    /// Draw the conversation as "fullscreen" or as "default" (the terminal's own scrollback).
+    SetView(String),
+    /// Ask the gateway which models it has, then call `models_listed`.
+    ListModels,
+}
+
+/// A skill the engine found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Skill {
+    /// The name it is used by: `$name`.
+    pub name: String,
+    /// What it is for.
+    pub about: String,
+    /// Its SKILL.md.
+    pub path: String,
+}
+
+/// A request Triton sent and what its answer is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sent {
+    /// A conversation is being opened; `resumed` when it is an earlier one.
+    Open { resumed: bool },
+    /// The newest conversation is looked up, to continue it.
+    Newest,
+    /// The saved conversations are listed.
+    Threads,
+    /// The skills are listed.
+    Skills,
+    /// Anything else; the words name it when it fails.
+    Other(&'static str),
+}
+
+/// What a session starts with.
+#[derive(Clone, Debug)]
+pub struct Setup {
+    /// The gateway, the model, the mode and Triton's home.
+    pub config: Config,
+    /// The working folder.
+    pub cwd: String,
+    /// The user's home folder, shown as `~`.
+    pub home: String,
+    /// How many seconds local time is ahead of UTC.
+    pub utc_offset: i64,
+    /// The working words to pick from.
+    pub words: Vec<Word>,
+    /// A person is at the keyboard: `!` lines are run. Piped input never is.
+    pub live: bool,
+    /// Which steps are gathered into groups.
+    pub collapse: Collapse,
+}
+
+/// What Triton tells the model about where it runs, added to the engine's own instructions.
+pub const INSTRUCTIONS: &str = "You are running inside Triton Code, a terminal coding agent for UC San Diego's TritonAI gateway.";
+
+/// A running session.
+pub struct Session {
+    /// The conversation.
+    pub log: Transcript,
+    /// What is known about the turn in progress.
+    pub feed: FeedState,
+    /// The mode the next message is sent under.
+    pub mode: Mode,
+    /// The gateway model.
+    pub model: String,
+    /// A turn or a shell command is running.
+    pub busy: bool,
+    /// The session is over.
+    pub done: bool,
+    /// The skills the engine found.
+    pub skills: Vec<Skill>,
+    /// This turn's working word.
+    pub word: Word,
+    /// What the interface must do; it takes them out.
+    pub effects: Vec<Effect>,
+    pub(crate) setup: Setup,
+    pub(crate) thread: Option<String>,
+    pub(crate) waiting: VecDeque<String>,
+    pub(crate) asks: VecDeque<Ask>,
+    pub(crate) sent: HashMap<u64, Sent>,
+    pub(crate) listed: Vec<(String, String)>,
+    pub(crate) plan: String,
+    pub(crate) plan_fresh: bool,
+}
+
+/// The command in a shell line ("" for a bare "!"), or `None` when the line is not one.
+pub fn shell_command(line: &str) -> Option<&str> {
+    line.trim_start().strip_prefix('!').map(str::trim)
+}
+
+impl Session {
+    /// A session that has not talked to the engine yet.
+    pub fn new(setup: Setup) -> Session {
+        let mut log = Transcript::new(setup.collapse);
+        log.model = setup.config.model.clone();
+        let word = pick_word(&setup.words, 0.0).clone();
+        let (mode, model) = (setup.config.mode, setup.config.model.clone());
+        let (waiting, asks, sent) = (VecDeque::new(), VecDeque::new(), HashMap::new());
+        let feed = FeedState::default();
+        Session { log, feed, mode, model, busy: false, done: false, skills: Vec::new(), word, effects: Vec::new(), setup, thread: None, waiting, asks, sent, listed: Vec::new(), plan: String::new(), plan_fresh: false }
+    }
+
+    /// Show the header and open a conversation: a fresh one, the one named by
+    /// `resume`, or with `newest` the last one of this folder.
+    pub fn open(&mut self, link: &mut dyn Link, version: &str, resume: Option<&str>, newest: bool) {
+        let folder = crate::paths::display_path(&self.setup.cwd, None, &self.setup.home);
+        self.log.banner(BannerInfo { version: version.to_string(), model: self.model.clone(), folder });
+        let listing = link.request("skills/list", json!({ "cwds": [self.setup.cwd] }));
+        self.sent.insert(listing, Sent::Skills);
+        match resume {
+            Some(id) => self.resume(link, id),
+            None if newest => {
+                let asked = link.request("thread/list", json!({ "cwd": self.setup.cwd, "limit": 1 }));
+                self.sent.insert(asked, Sent::Newest);
+            }
+            None => self.fresh(link),
+        }
+    }
+
+    pub(crate) fn fresh(&mut self, link: &mut dyn Link) {
+        let asked = link.request("thread/start", thread_start(&self.setup.cwd, self.mode, INSTRUCTIONS));
+        self.sent.insert(asked, Sent::Open { resumed: false });
+    }
+
+    pub(crate) fn resume(&mut self, link: &mut dyn Link, id: &str) {
+        let asked = link.request("thread/resume", json!({ "threadId": id }));
+        self.sent.insert(asked, Sent::Open { resumed: true });
+    }
+
+    /// A line the user typed and sent.
+    pub fn line(&mut self, link: &mut dyn Link, line: &str) {
+        if self.asks.is_empty() { self.route(link, line) } else { self.answer_line(link, line) }
+    }
+
+    /// Send a line where it belongs: a shell line, a slash command, or a message.
+    pub(crate) fn route(&mut self, link: &mut dyn Link, line: &str) {
+        let text = line.trim();
+        match shell_command(line).filter(|_| self.setup.live) {
+            _ if text.is_empty() => {}
+            Some("") => {}
+            Some(_) if self.must_wait() => self.waiting.push_back(line.to_string()),
+            Some(command) => self.shell_line(link, text, command),
+            None if text.starts_with('/') => self.slash(link, text),
+            None if self.must_wait() => self.waiting.push_back(line.to_string()),
+            None => self.send(link, text, text),
+        }
+    }
+
+    /// True while a line for the engine cannot be sent: a turn runs, or no conversation is open yet.
+    pub(crate) fn must_wait(&self) -> bool {
+        self.busy || self.thread.is_none()
+    }
+
+    /// How many typed lines wait for the turn in progress to end.
+    pub fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
+    /// Start a turn. `shown` is what the conversation shows, `text` what the model gets.
+    pub(crate) fn send(&mut self, link: &mut dyn Link, shown: &str, text: &str) {
+        self.log.user(shown);
+        self.start_turn(link, text);
+    }
+
+    /// Start a turn with `text`, which the conversation already shows in some form.
+    pub(crate) fn start_turn(&mut self, link: &mut dyn Link, text: &str) {
+        let Some(thread) = self.thread.clone() else { return };
+        self.word = pick_word(&self.setup.words, (self.log.now % 1_000) as f64 / 1_000.0).clone();
+        self.feed.word = self.word.done.clone();
+        let mut params = turn_start(&thread, text, self.mode, &self.model);
+        let named = text.strip_prefix('$').and_then(|rest| rest.split_whitespace().next());
+        if let Some(skill) = named.and_then(|name| self.skills.iter().find(|skill| skill.name == name)) {
+            let input = json!({ "type": "skill", "name": skill.name, "path": skill.path });
+            params["input"].as_array_mut().into_iter().for_each(|items| items.push(input.clone()));
+        }
+        self.plan_fresh = false;
+        self.sent.insert(link.request("turn/start", params), Sent::Other("The message"));
+        self.busy = true;
+    }
+
+    /// Run the user's own command through the engine, so the model sees it and what it printed.
+    fn shell_line(&mut self, link: &mut dyn Link, shown: &str, command: &str) {
+        let Some(thread) = self.thread.clone() else { return };
+        self.log.user(shown);
+        let asked = link.request("thread/shellCommand", json!({ "threadId": thread, "command": command }));
+        self.sent.insert(asked, Sent::Other("The shell command"));
+        self.busy = true;
+    }
+
+    /// Route the lines that waited, in the order they were typed, until one starts a turn.
+    pub(crate) fn release(&mut self, link: &mut dyn Link) {
+        while !self.must_wait() && self.asks.is_empty() {
+            let Some(line) = self.waiting.pop_front() else { return };
+            self.route(link, &line);
+        }
+    }
+
+    /// Escape or Ctrl+C: refuse the question being asked, or stop the running
+    /// turn. False when there was nothing to stop.
+    pub fn stop(&mut self, link: &mut dyn Link) -> bool {
+        if !self.asks.is_empty() {
+            self.refuse(link);
+            return true;
+        }
+        let running = self.thread.clone().zip(self.feed.turn.clone()).filter(|_| self.busy);
+        let Some((thread, turn)) = running else { return self.busy };
+        let asked = link.request("turn/interrupt", json!({ "threadId": thread, "turnId": turn }));
+        self.sent.insert(asked, Sent::Other("Stopping the turn"));
+        true
+    }
+
+    /// Shift+Tab: the next mode in the loop.
+    pub fn cycle_mode(&mut self) {
+        self.set_mode(next_mode(self.mode));
+    }
+
+    /// Switch mode. It travels with the next message; plan mode is not kept for the next start.
+    pub(crate) fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+        if mode != Mode::Plan {
+            self.remember("mode", mode.word());
+        }
+    }
+
+    /// Save a choice to triton.json; failing to save never stops the session.
+    pub(crate) fn remember(&mut self, name: &str, value: &str) {
+        let mut patch = Settings::new();
+        patch.insert(name.to_string(), json!(value));
+        if write_settings(&self.setup.config.home, patch).is_err() {
+            self.note("(could not save this choice to triton.json)");
+        }
+    }
+
+    /// Leave, saying how to come back to this conversation.
+    pub fn quit(&mut self) {
+        let farewell = self.thread.as_ref().map(|id| format!("Resume this conversation with:\ntriton-code --resume {id}\n"));
+        self.done = true;
+        self.effects.push(Effect::Quit(farewell.unwrap_or_default()));
+    }
+
+    /// Text under the item above, such as a command's answer.
+    pub(crate) fn say(&mut self, text: &str) {
+        self.log.note(text, None, true);
+    }
+
+    /// A grey line of its own.
+    pub(crate) fn note(&mut self, text: &str) {
+        self.log.note(text, Some(Tone::Grey), false);
+    }
+
+    /// A failure: its name in red, the reason under it, then advice when the reason is a known one.
+    pub(crate) fn fail(&mut self, what: &str, reason: &str) {
+        self.log.note(&format!("{what} failed"), Some(Tone::Bad), false);
+        let config = &self.setup.config;
+        let hints = crate::hints::failure_hints(reason, &self.model, &config.base_url);
+        self.say(&std::iter::once(reason.to_string()).chain(hints).collect::<Vec<_>>().join("\n"));
+    }
+}

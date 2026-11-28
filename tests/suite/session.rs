@@ -1,0 +1,368 @@
+//! The session: typed lines, the engine's lines, approvals and commands, with
+//! an engine that only records what it is sent.
+
+use serde_json::{Value, json};
+use triton_code::args::Mode;
+use triton_code::config::Config;
+use triton_code::protocol::Incoming;
+use triton_code::rows::{Ctx, layout_rows};
+use triton_code::session::{Effect, Session, Setup, shell_command};
+use triton_code::theme::PLAIN;
+use triton_code::transcript::{Collapse, Item};
+use triton_code::words::own_words;
+
+use crate::{FakeLink, recorded, temp_dir};
+
+const CTX: Ctx = Ctx { theme: PLAIN, width: 90, cwd: Some("/work"), home: "/home/x", verbose: false, now: 0, utc_offset: 0 };
+
+fn setup(name: &str, mode: Mode, live: bool) -> Setup {
+    let config = Config { home: temp_dir(name), base_url: "https://gateway.test".to_string(), model: "api-glm-5.3".to_string(), mode };
+    Setup { config, cwd: "/work".to_string(), home: "/home/x".to_string(), utc_offset: 0, words: own_words(), live, collapse: Collapse::Looks }
+}
+
+/// A session whose conversation "t1" is open: request 1 listed the skills, request 2 opened it.
+fn open(name: &str, mode: Mode) -> (Session, FakeLink) {
+    let (mut session, mut link) = (Session::new(setup(name, mode, true)), FakeLink::default());
+    session.open(&mut link, "0.1.0", None, false);
+    answer(&mut session, &mut link, 2, json!({ "thread": { "id": "t1" } }));
+    (session, link)
+}
+
+fn answer(session: &mut Session, link: &mut FakeLink, id: u64, result: Value) {
+    session.incoming(link, Incoming::Answer { id, outcome: Ok(result) });
+}
+
+fn notice(session: &mut Session, link: &mut FakeLink, method: &str, params: Value) {
+    session.incoming(link, Incoming::Notice { method: method.to_string(), params });
+}
+
+/// Play a recording into the session up to and including the first line named `until`.
+/// What the engine asked arrives as a request with id 7.
+fn play(session: &mut Session, link: &mut FakeLink, name: &str, until: &str) {
+    for (method, params) in recorded(name) {
+        let asks = method.ends_with("requestApproval") || method.ends_with("requestUserInput");
+        let incoming = if asks { Incoming::Ask { id: json!(7), method: method.clone(), params } } else { Incoming::Notice { method: method.clone(), params } };
+        session.incoming(link, incoming);
+        if method == until {
+            return;
+        }
+    }
+}
+
+fn methods(link: &FakeLink) -> Vec<&str> {
+    link.requests.iter().map(|(method, _)| method.as_str()).collect()
+}
+
+fn rows(session: &Session) -> Vec<String> {
+    layout_rows(&session.log.entries, &CTX)
+}
+
+fn said(session: &Session) -> String {
+    rows(session).join("\n")
+}
+
+#[test]
+fn opening_lists_the_skills_and_starts_a_conversation_under_the_mode() {
+    let (session, link) = open("session-open", Mode::Edits);
+    assert_eq!(methods(&link), ["skills/list", "thread/start"]);
+    assert_eq!(link.requests[1].1["sandbox"], "workspace-write");
+    assert!(matches!(session.log.entries[0].item, Item::Banner(_)));
+    assert!(!session.busy);
+}
+
+#[test]
+fn a_message_starts_a_turn_and_lines_typed_meanwhile_wait_their_turn() {
+    let (mut session, mut link) = open("session-message", Mode::Supervised);
+    session.line(&mut link, "first");
+    session.line(&mut link, "second");
+    session.line(&mut link, "third");
+    assert_eq!((methods(&link).len(), session.busy, session.waiting()), (3, true, 2));
+    assert_eq!(link.requests[2].1["input"][0]["text"], "first");
+    assert_eq!(link.requests[2].1["sandboxPolicy"]["type"], "readOnly");
+    notice(&mut session, &mut link, "turn/started", json!({ "turn": { "id": "u1" } }));
+    notice(&mut session, &mut link, "turn/completed", json!({ "turn": { "status": "completed" } }));
+    assert_eq!(link.requests[3].1["input"][0]["text"], "second");
+    assert_eq!((session.busy, session.waiting()), (true, 1));
+}
+
+#[test]
+fn a_line_typed_before_the_conversation_is_open_is_sent_once_it_is() {
+    let (mut session, mut link) = (Session::new(setup("session-early", Mode::Auto, true)), FakeLink::default());
+    session.open(&mut link, "0.1.0", None, false);
+    session.line(&mut link, "hello");
+    assert_eq!(methods(&link).len(), 2);
+    answer(&mut session, &mut link, 2, json!({ "thread": { "id": "t1" } }));
+    assert_eq!(methods(&link)[2], "turn/start");
+    assert_eq!(link.requests[2].1["approvalsReviewer"], "auto_review");
+}
+
+#[test]
+fn a_shell_line_is_run_by_the_engine_for_a_person_and_is_a_message_for_piped_input() {
+    assert_eq!((shell_command(" !ls -la "), shell_command("!"), shell_command("ls")), (Some("ls -la"), Some(""), None));
+    let (mut session, mut link) = open("session-shell", Mode::Supervised);
+    session.line(&mut link, "!");
+    session.line(&mut link, "!ls -la");
+    assert_eq!(link.requests[2], ("thread/shellCommand".to_string(), json!({ "threadId": "t1", "command": "ls -la" })));
+    assert!(session.busy && rows(&session).contains(&"▌ !ls -la".to_string()));
+    let (mut piped, mut link) = (Session::new(setup("session-piped", Mode::Supervised, false)), FakeLink::default());
+    piped.open(&mut link, "0.1.0", None, false);
+    answer(&mut piped, &mut link, 2, json!({ "thread": { "id": "t1" } }));
+    piped.line(&mut link, "!ls");
+    assert_eq!(methods(&link)[2], "turn/start");
+}
+
+#[test]
+fn a_message_that_starts_with_a_skill_s_name_carries_the_skill() {
+    let (mut session, mut link) = open("session-skill", Mode::Supervised);
+    let listed = json!({ "data": [{ "skills": [
+        { "name": "tide-word", "description": "Gives the tide word.", "path": "/skills/tide-word/SKILL.md", "enabled": true },
+        { "name": "off", "description": "", "path": "/skills/off/SKILL.md", "enabled": false },
+    ] }] });
+    answer(&mut session, &mut link, 1, listed);
+    assert_eq!(session.skills.len(), 1);
+    session.line(&mut link, "$tide-word what is it?");
+    let input = &link.requests[2].1["input"];
+    assert_eq!(input[1], json!({ "type": "skill", "name": "tide-word", "path": "/skills/tide-word/SKILL.md" }));
+    session.line(&mut link, "/skills");
+    assert!(said(&session).contains("$tide-word"));
+}
+
+#[test]
+fn an_approved_command_is_answered_with_accept_and_the_step_stops_waiting() {
+    let (mut session, mut link) = open("session-approve", Mode::Supervised);
+    session.line(&mut link, "make the file");
+    play(&mut session, &mut link, "approve", "item/commandExecution/requestApproval");
+    let card = session.asking().expect("a question");
+    assert_eq!(card.question, "Run this command?");
+    assert!(said(&session).contains("└ waiting for your answer"));
+    session.line(&mut link, "1");
+    assert_eq!(link.replies, [(json!(7), json!({ "decision": "accept" }))]);
+    assert!(session.asking().is_none() && !said(&session).contains("waiting for your answer"));
+}
+
+#[test]
+fn saying_no_cancels_and_marks_the_step_refused() {
+    let (mut session, mut link) = open("session-refuse", Mode::Supervised);
+    session.line(&mut link, "make the file");
+    play(&mut session, &mut link, "approve", "item/commandExecution/requestApproval");
+    assert!(session.stop(&mut link));
+    assert_eq!(link.replies, [(json!(7), json!({ "decision": "cancel" }))]);
+    assert!(said(&session).contains("└ refused"));
+    play(&mut session, &mut link, "approve", "item/commandExecution/requestApproval");
+    session.line(&mut link, "what?");
+    assert_eq!(link.replies[1].1, json!({ "decision": "cancel" }));
+}
+
+#[test]
+fn a_change_s_dialog_is_built_from_the_step_the_engine_announced() {
+    let (mut session, mut link) = open("session-change", Mode::Supervised);
+    session.line(&mut link, "patch it");
+    play(&mut session, &mut link, "patchask", "item/fileChange/requestApproval");
+    let card = session.asking().expect("a question");
+    assert_eq!((card.question.as_str(), card.files.len()), ("Change 2 files?", 2));
+    session.answer(&mut link, 1);
+    assert_eq!(link.replies, [(json!(7), json!({ "decision": "acceptForSession" }))]);
+}
+
+#[test]
+fn a_question_s_pick_goes_back_under_the_question_s_id_and_leaving_it_stops_the_turn() {
+    let (mut session, mut link) = open("session-question", Mode::Plan);
+    session.line(&mut link, "plan it");
+    play(&mut session, &mut link, "plan", "item/tool/requestUserInput");
+    assert_eq!(session.asking().expect("a question").title, "Output");
+    session.line(&mut link, "2");
+    assert_eq!(link.replies, [(json!(7), json!({ "answers": { "output_format": { "answers": ["TSV bytes + path"] } } }))]);
+    play(&mut session, &mut link, "plan", "item/tool/requestUserInput");
+    session.refuse(&mut link);
+    assert_eq!(link.replies[1].1, json!({ "answers": {} }));
+    assert_eq!(methods(&link).last(), Some(&"turn/interrupt"));
+}
+
+#[test]
+fn a_plan_is_put_to_the_user_and_approving_it_starts_a_turn_in_the_chosen_mode() {
+    let (mut session, mut link) = open("session-plan", Mode::Plan);
+    session.line(&mut link, "plan it");
+    assert_eq!(link.requests[2].1["collaborationMode"]["mode"], "plan");
+    play(&mut session, &mut link, "plan", "item/tool/requestUserInput");
+    session.answer(&mut link, 0);
+    play(&mut session, &mut link, "plan", "turn/completed");
+    let card = session.asking().expect("the plan's question");
+    assert_eq!((card.title.as_str(), session.busy), ("Plan ready", false));
+    session.answer(&mut link, 1);
+    assert_eq!(session.mode, Mode::Edits);
+    let (method, params) = link.requests.last().expect("a request");
+    assert_eq!((method.as_str(), params["input"][0]["text"].as_str()), ("turn/start", Some("The plan is approved. Carry it out.")));
+    assert_eq!((params["collaborationMode"]["mode"].as_str(), params["sandboxPolicy"]["type"].as_str()), (Some("default"), Some("workspaceWrite")));
+    assert!(said(&session).contains("≈ Plan · approved"));
+}
+
+#[test]
+fn keeping_on_planning_leaves_plan_mode_on() {
+    let (mut session, mut link) = open("session-replan", Mode::Plan);
+    session.line(&mut link, "plan it");
+    play(&mut session, &mut link, "plan", "item/tool/requestUserInput");
+    session.answer(&mut link, 0);
+    play(&mut session, &mut link, "plan", "turn/completed");
+    let before = link.requests.len();
+    session.line(&mut link, "3");
+    assert_eq!((session.mode, link.requests.len(), session.busy), (Mode::Plan, before, false));
+    assert!(said(&session).contains("≈ Plan · sent back"));
+}
+
+#[test]
+fn stopping_interrupts_the_running_turn_and_does_nothing_when_idle() {
+    let (mut session, mut link) = open("session-stop", Mode::Supervised);
+    assert!(!session.stop(&mut link));
+    session.line(&mut link, "go");
+    notice(&mut session, &mut link, "turn/started", json!({ "turn": { "id": "u1" } }));
+    assert!(session.stop(&mut link));
+    assert_eq!(link.requests.last(), Some(&("turn/interrupt".to_string(), json!({ "threadId": "t1", "turnId": "u1" }))));
+}
+
+#[test]
+fn shift_tab_goes_round_the_modes_and_the_choice_is_saved_except_plan() {
+    let (mut session, _) = open("session-cycle", Mode::Auto);
+    session.cycle_mode();
+    assert_eq!(session.mode, Mode::Supervised);
+    session.cycle_mode();
+    session.cycle_mode();
+    assert_eq!(session.mode, Mode::Plan);
+    session.cycle_mode();
+    assert_eq!(session.mode, Mode::Auto);
+}
+
+#[test]
+fn commands_are_answered_at_once_even_during_a_turn() {
+    let (mut session, mut link) = open("session-commands", Mode::Supervised);
+    session.line(&mut link, "go");
+    let before = link.requests.len();
+    session.line(&mut link, "/status");
+    session.line(&mut link, "/mode edits");
+    session.line(&mut link, "/nonsense");
+    session.line(&mut link, "/compact");
+    let text = said(&session);
+    assert!(text.contains("└ model:        api-glm-5.3") && text.contains("conversation: t1"));
+    assert!(text.contains("└ mode: edits (from the next message)"));
+    assert!(text.contains("└ unknown command: /nonsense (try /help)"));
+    assert!(text.contains("└ /compact works between turns. Press esc to stop this one first."));
+    assert_eq!((link.requests.len(), session.mode), (before, Mode::Edits));
+}
+
+#[test]
+fn compact_and_init_go_to_the_engine_between_turns() {
+    let (mut session, mut link) = open("session-engine-commands", Mode::Supervised);
+    session.line(&mut link, "/compact");
+    assert_eq!(link.requests.last(), Some(&("thread/compact/start".to_string(), json!({ "threadId": "t1" }))));
+    notice(&mut session, &mut link, "turn/started", json!({ "turn": { "id": "u1" } }));
+    notice(&mut session, &mut link, "turn/completed", json!({ "turn": { "status": "completed" } }));
+    session.line(&mut link, "/init keep it short");
+    let (method, params) = link.requests.last().expect("a request");
+    assert_eq!(method, "turn/start");
+    assert!(params["input"][0]["text"].as_str().is_some_and(|text| text.starts_with("Look through this project") && text.ends_with("keep it short")));
+    assert_eq!(rows(&session).iter().filter(|row| row.starts_with("▌ /init")).count(), 1);
+}
+
+#[test]
+fn resume_lists_this_folder_s_conversations_and_goes_back_to_one_by_number() {
+    let (mut session, mut link) = open("session-resume", Mode::Supervised);
+    session.line(&mut link, "/resume");
+    assert_eq!(link.requests[2], ("thread/list".to_string(), json!({ "cwd": "/work", "limit": 10 })));
+    answer(&mut session, &mut link, 3, json!({ "data": [{ "id": "old-1", "preview": "Fix the parser\nmore" }, { "id": "old-2", "preview": "Write tests" }] }));
+    assert!(said(&session).contains("└ 1. Fix the parser  (old-1)\n  2. Write tests  (old-2)\n  Run: /resume <number>"));
+    session.line(&mut link, "/resume 9");
+    assert!(said(&session).contains("no conversation 9; run /resume to see the list"));
+    session.line(&mut link, "/resume 2");
+    assert_eq!(link.requests[3], ("thread/resume".to_string(), json!({ "threadId": "old-2" })));
+    let turns = json!([{ "items": [
+        { "type": "userMessage", "id": "m1", "content": [{ "type": "text", "text": "Write tests" }] },
+        { "type": "agentMessage", "id": "m2", "text": "Done: 3 tests." },
+    ] }]);
+    answer(&mut session, &mut link, 4, json!({ "thread": { "id": "old-2", "turns": turns } }));
+    let shown = rows(&session);
+    assert_eq!(&shown[shown.len() - 5..], ["▌ Write tests", "", "  Done: 3 tests.", "", "Conversation resumed."]);
+}
+
+#[test]
+fn continuing_resumes_the_newest_conversation_or_starts_fresh_when_there_is_none() {
+    let (mut session, mut link) = (Session::new(setup("session-continue", Mode::Supervised, true)), FakeLink::default());
+    session.open(&mut link, "0.1.0", None, true);
+    assert_eq!(link.requests[1], ("thread/list".to_string(), json!({ "cwd": "/work", "limit": 1 })));
+    answer(&mut session, &mut link, 2, json!({ "data": [{ "id": "newest" }] }));
+    assert_eq!(link.requests[2], ("thread/resume".to_string(), json!({ "threadId": "newest" })));
+    let (mut empty, mut link) = (Session::new(setup("session-continue-none", Mode::Supervised, true)), FakeLink::default());
+    empty.open(&mut link, "0.1.0", None, true);
+    answer(&mut empty, &mut link, 2, json!({ "data": [] }));
+    assert_eq!(methods(&link)[2], "thread/start");
+}
+
+#[test]
+fn clear_starts_a_fresh_conversation_and_keeps_the_header() {
+    let (mut session, mut link) = open("session-clear", Mode::Supervised);
+    session.line(&mut link, "/help");
+    session.line(&mut link, "/clear");
+    assert_eq!(methods(&link).last(), Some(&"thread/start"));
+    assert!(matches!(session.log.entries[0].item, Item::Banner(_)));
+    assert_eq!(rows(&session).last().map(String::as_str), Some("Fresh conversation started."));
+    assert!(!said(&session).contains("/help"));
+}
+
+#[test]
+fn quit_copy_and_tui_are_handed_to_the_interface() {
+    let (mut session, mut link) = open("session-effects", Mode::Supervised);
+    session.line(&mut link, "/copy");
+    assert!(said(&session).contains("Nothing to copy yet"));
+    session.log.answer("The answer.");
+    session.line(&mut link, "/copy");
+    session.line(&mut link, "/tui default");
+    session.line(&mut link, "/quit");
+    let farewell = "Resume this conversation with:\ntriton-code --resume t1\n".to_string();
+    assert_eq!(session.effects, [Effect::Copy("The answer.".to_string()), Effect::SetView("default".to_string()), Effect::Quit(farewell)]);
+    assert!(session.done && said(&session).contains("Copied the last answer (11 characters)."));
+}
+
+#[test]
+fn the_model_is_switched_for_the_next_message_and_the_bare_command_asks_for_the_list() {
+    let (mut session, mut link) = open("session-model", Mode::Supervised);
+    session.line(&mut link, "/model");
+    assert_eq!(session.effects, [Effect::ListModels]);
+    session.models_listed(Ok(vec!["api-glm-5.3-flash".to_string(), "api-muse-glimmer-30b".to_string()]));
+    assert!(said(&session).contains("  api-glm-5.3-flash\n    api-muse-glimmer-30b\n  Switch with /model <name>."));
+    session.line(&mut link, "/model api-glm-5.3-flash");
+    session.line(&mut link, "hi");
+    assert_eq!(link.requests.last().expect("a request").1["model"], "api-glm-5.3-flash");
+}
+
+#[test]
+fn export_writes_a_file_in_the_working_folder_and_never_over_one_that_is_there() {
+    let folder = temp_dir("session-export-cwd");
+    let mut made = setup("session-export", Mode::Supervised, true);
+    made.cwd = folder.to_string_lossy().into_owned();
+    let (mut session, mut link) = (Session::new(made), FakeLink::default());
+    session.log.answer("Kept.");
+    session.line(&mut link, "/export out.txt");
+    session.line(&mut link, "/export out.txt");
+    assert!(std::fs::read_to_string(folder.join("out.txt")).expect("the file").contains("  Kept."));
+    let text = said(&session);
+    assert!(text.contains("Saved the conversation to out.txt") && text.contains("out.txt is already there; give another name"));
+}
+
+#[test]
+fn a_request_the_engine_rejects_is_explained_and_frees_the_input() {
+    let (mut session, mut link) = open("session-rejected", Mode::Supervised);
+    session.line(&mut link, "hi");
+    session.line(&mut link, "again");
+    session.incoming(&mut link, Incoming::Answer { id: 3, outcome: Err("401 Unauthorized".to_string()) });
+    let text = said(&session);
+    assert!(text.contains("The message failed\n└ 401 Unauthorized\n  The gateway rejected TRITONAI_API_KEY (model api-glm-5.3)."));
+    assert_eq!(link.requests.last().expect("a request").1["input"][0]["text"], "again");
+}
+
+#[test]
+fn an_engine_that_stops_ends_the_session() {
+    let (mut session, mut link) = open("session-closed", Mode::Supervised);
+    session.line(&mut link, "hi");
+    session.incoming(&mut link, Incoming::Closed);
+    assert!(session.done && !session.busy);
+    assert!(matches!(session.effects.last(), Some(Effect::Quit(_))));
+    assert!(said(&session).contains("The engine failed"));
+}

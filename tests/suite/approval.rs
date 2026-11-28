@@ -1,7 +1,7 @@
 //! Approval dialogs, built from requests the engine really sent.
 
 use serde_json::{Value, json};
-use triton_code::approval::{Answer, CardKind, cancel_reply, change_card, command_card, decision_reply, plan_card, question_card, question_reply};
+use triton_code::approval::{Answer, CardKind, change_card, command_card, decision_reply, plan_card, question_card, question_reply};
 use triton_code::args::Mode;
 use triton_code::transcript::{ChangeKind, FileChange};
 
@@ -31,10 +31,9 @@ fn a_command_s_answers_are_the_decisions_the_engine_offers_and_no() {
     assert_eq!(card.options, ["Yes", "Yes, and don't ask again for commands that start with curl -sI https://example.com", "No"]);
     assert_eq!(card.answers, [Answer::Once, Answer::Always, Answer::No]);
     assert_eq!(decision_reply(&card, Answer::Once), Some(json!({ "decision": "accept" })));
-    assert_eq!(decision_reply(&card, Answer::No), Some(json!({ "decision": "decline" })));
+    assert_eq!(decision_reply(&card, Answer::No), Some(json!({ "decision": "cancel" })));
     let always = json!({ "decision": { "acceptWithExecpolicyAmendment": { "execpolicy_amendment": ["curl", "-sI", "https://example.com"] } } });
     assert_eq!(decision_reply(&card, Answer::Always), Some(always));
-    assert_eq!(cancel_reply(), json!({ "decision": "cancel" }));
 }
 
 #[test]

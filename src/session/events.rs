@@ -1,0 +1,147 @@
+//! What the engine's lines do to the session.
+
+use serde_json::Value;
+
+use super::{Sent, Session, Skill};
+use crate::args::Mode;
+use crate::feed::feed;
+use crate::protocol::{Incoming, Link};
+
+fn text<'a>(value: &'a Value, name: &str) -> &'a str {
+    value[name].as_str().unwrap_or_default()
+}
+
+impl Session {
+    /// One line from the engine.
+    pub fn incoming(&mut self, link: &mut dyn Link, incoming: Incoming) {
+        match incoming {
+            Incoming::Answer { id, outcome } => self.answered(link, id, outcome),
+            Incoming::Ask { id, method, params } => self.asked(link, id, &method, &params),
+            Incoming::Notice { method, params } => self.noticed(link, &method, &params),
+            Incoming::Closed => self.engine_gone(),
+        }
+    }
+
+    fn engine_gone(&mut self) {
+        self.busy = false;
+        self.asks.clear();
+        self.log.stop();
+        self.fail("The engine", "It stopped. Start triton-code again; --continue picks this conversation up.");
+        self.quit();
+    }
+
+    /// The answer to a request Triton sent.
+    fn answered(&mut self, link: &mut dyn Link, id: u64, outcome: Result<Value, String>) {
+        let Some(sent) = self.sent.remove(&id) else { return };
+        match (sent, outcome) {
+            (Sent::Open { resumed }, Ok(result)) => self.opened(link, &result, resumed),
+            (Sent::Newest, Ok(result)) => match result["data"][0]["id"].as_str() {
+                Some(id) => self.resume(link, id),
+                None => self.fresh(link),
+            },
+            (Sent::Threads, Ok(result)) => self.threads_listed(&result),
+            (Sent::Skills, Ok(result)) => self.skills = skills_from(&result),
+            (Sent::Other(_), Ok(_)) => {}
+            (Sent::Skills, Err(_)) => {}
+            (Sent::Newest | Sent::Open { .. }, Err(reason)) => self.fail("Opening the conversation", &reason),
+            (Sent::Threads, Err(reason)) => self.fail("Listing the conversations", &reason),
+            (Sent::Other(what), Err(reason)) => self.request_failed(link, what, &reason),
+        }
+    }
+
+    /// A message, a shell command or a stop the engine did not take: the turn it was to start never runs.
+    fn request_failed(&mut self, link: &mut dyn Link, what: &str, reason: &str) {
+        self.fail(what, reason);
+        if self.feed.turn.is_none() {
+            self.busy = false;
+            self.release(link);
+        }
+    }
+
+    /// A conversation is open. An earlier one is shown again first.
+    fn opened(&mut self, link: &mut dyn Link, result: &Value, resumed: bool) {
+        self.thread = result["thread"]["id"].as_str().map(str::to_string);
+        if resumed {
+            self.replay(&result["thread"]["turns"]);
+            self.note("Conversation resumed.");
+        }
+        self.release(link);
+    }
+
+    /// Put the turns of an earlier conversation into this one.
+    fn replay(&mut self, turns: &Value) {
+        let items = turns.as_array().into_iter().flatten().flat_map(|turn| turn["items"].as_array().into_iter().flatten());
+        for item in items {
+            if item["type"] != "userMessage" {
+                feed("item/completed", &serde_json::json!({ "item": item }), &mut self.log, &mut self.feed);
+                continue;
+            }
+            let said: Vec<&str> = item["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect();
+            self.log.user(&said.join("\n"));
+        }
+        self.log.stop();
+    }
+
+    fn threads_listed(&mut self, result: &Value) {
+        let row = |thread: &Value| (text(thread, "id").to_string(), text(thread, "preview").to_string());
+        self.listed = result["data"].as_array().into_iter().flatten().map(row).collect();
+        if self.listed.is_empty() {
+            return self.say("No conversations saved for this folder yet.");
+        }
+        let line = |(index, (id, preview)): (usize, &(String, String))| format!("{}. {}  ({id})", index + 1, crate::paths::clip_end(preview.lines().next().unwrap_or_default(), 70));
+        let rows: Vec<String> = self.listed.iter().enumerate().map(line).collect();
+        self.say(&format!("{}\nRun: /resume <number>", rows.join("\n")));
+    }
+
+    /// The engine reports something and does not wait.
+    fn noticed(&mut self, link: &mut dyn Link, method: &str, params: &Value) {
+        feed(method, params, &mut self.log, &mut self.feed);
+        let item = &params["item"];
+        match method {
+            "turn/started" => self.busy = true,
+            "item/completed" if item["type"] == "plan" => {
+                self.plan = text(item, "text").to_string();
+                self.plan_fresh = true;
+            }
+            "turn/completed" => self.turn_ended(link),
+            _ => {}
+        }
+    }
+
+    /// A turn is over: a fresh plan is put to the user, else the lines that waited are sent.
+    fn turn_ended(&mut self, link: &mut dyn Link) {
+        self.busy = false;
+        self.asks.clear();
+        if self.feed.failed {
+            let reason = self.last_note();
+            let config = &self.setup.config;
+            let hints = crate::hints::failure_hints(&reason, &self.model, &config.base_url);
+            if !hints.is_empty() {
+                self.say(&hints.join("\n"));
+            }
+        }
+        if std::mem::take(&mut self.plan_fresh) && self.mode == Mode::Plan && !self.feed.failed {
+            return self.ask_plan();
+        }
+        self.release(link);
+    }
+
+    /// The text of the newest note, where a failed turn's reason was put.
+    fn last_note(&self) -> String {
+        let note = |entry: &crate::transcript::Entry| match &entry.item {
+            crate::transcript::Item::Note(note) => Some(note.text.clone()),
+            _ => None,
+        };
+        self.log.entries.iter().rev().find_map(note).unwrap_or_default()
+    }
+}
+
+/// The skills that are switched on, by name.
+fn skills_from(result: &Value) -> Vec<Skill> {
+    let skill = |skill: &Value| Skill { name: text(skill, "name").to_string(), about: text(skill, "description").to_string(), path: text(skill, "path").to_string() };
+    let groups = result["data"].as_array().into_iter().flatten();
+    let mut skills: Vec<Skill> = groups.flat_map(|group| group["skills"].as_array().into_iter().flatten()).filter(|skill| skill["enabled"] != false).map(skill).collect();
+    skills.sort_by(|a, b| a.name.cmp(&b.name));
+    skills.dedup_by(|a, b| a.name == b.name);
+    skills
+}

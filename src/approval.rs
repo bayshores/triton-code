@@ -23,7 +23,7 @@ pub enum Answer {
     Start(Mode),
     /// Pick this option of a question.
     Pick,
-    /// Refuse; the agent goes on without it.
+    /// Refuse. The turn stops, so the user can say what to do instead.
     No,
 }
 
@@ -174,15 +174,10 @@ pub fn decision_reply(made: &Card, answer: Answer) -> Option<Value> {
         Answer::Once => json!("accept"),
         Answer::Session => json!("acceptForSession"),
         Answer::Always => made.always.clone()?,
-        Answer::No => json!("decline"),
+        Answer::No => json!("cancel"),
         Answer::Start(_) | Answer::Pick => return None,
     };
     Some(json!({ "decision": decision }))
-}
-
-/// What the engine is sent when the user leaves a dialog with Escape: the turn stops.
-pub fn cancel_reply() -> Value {
-    json!({ "decision": "cancel" })
 }
 
 /// What the engine is sent for answered questions: each question's id with the label picked.

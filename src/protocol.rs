@@ -133,6 +133,7 @@ pub fn turn_start(thread: &str, text: &str, mode: Mode, model: &str) -> Value {
     json!({
         "threadId": thread,
         "input": [{ "type": "text", "text": text, "text_elements": [] }],
+        "model": model,
         "approvalPolicy": approval_policy(mode),
         "approvalsReviewer": reviewer(mode),
         "sandboxPolicy": sandbox_policy(mode),
