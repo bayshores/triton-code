@@ -2,7 +2,10 @@
 
 use std::io::{IsTerminal, Write};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event as TermEvent};
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use triton_code::args::{Flags, Mode, parse_args, usage_text};
 use triton_code::clipboard::copy_text;
 use triton_code::clock::{now_ms, utc_offset};
@@ -10,6 +13,7 @@ use triton_code::config::{Config, KEY_NAME, load_config};
 use triton_code::engine::Engine;
 use triton_code::env::Env;
 use triton_code::fault::Fault;
+use triton_code::keys::editor_key;
 use triton_code::look::NOTICE;
 use triton_code::models::fetch_models;
 use triton_code::oneshot::{OneShot, Step};
@@ -20,6 +24,7 @@ use triton_code::rows::Ctx;
 use triton_code::session::{Effect, Session, Setup};
 use triton_code::theme::{Theme, color_support};
 use triton_code::transcript::Collapse;
+use triton_code::tui::Tui;
 use triton_code::words::{own_words, pick_word};
 
 fn main() {
@@ -44,25 +49,116 @@ fn run(argv: &[&str], env: &Env) -> Result<i32, Fault> {
     }
     let config = load_config(env, &flags)?;
     let cwd = working_folder(&flags)?;
+    let theme = Theme::new(color_support(std::io::stdout().is_terminal(), env));
+    let place = Place { config: &config, env, cwd: &cwd, home: home_dir(), utc_offset: utc_offset(), theme };
+    let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && env.get("TERM") != Some("dumb");
     match &flags.print {
-        Some(prompt) => one_shot(&config, env, &cwd, prompt, flags.mode.unwrap_or(Mode::Supervised)),
-        None => interactive(&config, env, &cwd, &flags),
+        Some(prompt) => one_shot(&place, prompt, flags.mode.unwrap_or(Mode::Supervised)),
+        None if terminal && !flags.plain => live(&place, &flags),
+        None => plain(&place, &flags),
     }
 }
 
-/// What the interactive loop waits for.
+/// The folder to work in, created when missing, in its real form.
+fn working_folder(flags: &Flags) -> Result<String, Fault> {
+    let asked = flags.cwd.clone().unwrap_or_else(|| ".".to_string());
+    let failed = |error: std::io::Error| Fault::Config(format!("Cannot use the folder {asked}: {error}"));
+    std::fs::create_dir_all(&asked).map_err(failed)?;
+    Ok(std::fs::canonicalize(&asked).map_err(failed)?.to_string_lossy().into_owned())
+}
+
+/// Where and how this run works: the same for every way of running.
+struct Place<'a> {
+    config: &'a Config,
+    env: &'a Env,
+    cwd: &'a str,
+    home: String,
+    utc_offset: i64,
+    theme: Theme,
+}
+
+impl Place<'_> {
+    /// What rows are drawn with, now.
+    fn ctx(&self) -> Ctx<'_> {
+        let (theme, utc_offset) = (self.theme, self.utc_offset);
+        Ctx { theme, width: terminal_size().0, cwd: Some(self.cwd), home: &self.home, verbose: false, now: now_ms(), utc_offset }
+    }
+
+    /// A session in this place; `live` when a person is at the keyboard of the live interface.
+    fn session(&self, live: bool) -> Session {
+        let (config, cwd, home) = (self.config.clone(), self.cwd.to_string(), self.home.clone());
+        Session::new(Setup { config, cwd, home, utc_offset: self.utc_offset, words: own_words(), live, collapse: Collapse::Looks })
+    }
+
+    /// Start the engine; its lines arrive as events.
+    fn engine(&self, sender: &mpsc::Sender<Event>) -> Result<Engine, Fault> {
+        let sender = sender.clone();
+        Engine::start(self.config, self.env, move |incoming| {
+            let _ = sender.send(Event::Engine(incoming));
+        })
+    }
+
+    /// Ask the gateway for its models on another thread; the answer comes back as an event.
+    fn list_models(&self, sender: &mpsc::Sender<Event>) {
+        let (base_url, key) = (self.config.base_url.clone(), self.env.filled(KEY_NAME).unwrap_or_default().to_string());
+        let sender = sender.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(Event::Models(fetch_models(&base_url, &key)));
+        });
+    }
+
+    /// Do what the session asked of the interface. Returns the last words when it is time to leave.
+    fn carry_out(&self, session: &mut Session, sender: &mpsc::Sender<Event>, out: &mut dyn Write) -> Option<String> {
+        let mut farewell = None;
+        for effect in std::mem::take(&mut session.effects) {
+            match effect {
+                Effect::Quit(text) => farewell = Some(text),
+                Effect::Copy(text) => copy_text(&text, out),
+                Effect::ListModels => self.list_models(sender),
+                Effect::SetView(_) => {}
+            }
+        }
+        farewell
+    }
+}
+
+/// The screen's columns and rows; 100 by 30 when the terminal does not say.
+fn terminal_size() -> (usize, usize) {
+    let (columns, rows) = crossterm::terminal::size().unwrap_or((100, 30));
+    (usize::from(columns).clamp(20, 200), usize::from(rows).max(5))
+}
+
+fn one_shot(place: &Place, prompt: &str, mode: Mode) -> Result<i32, Fault> {
+    let (sender, inbox) = mpsc::channel();
+    let mut engine = place.engine(&sender)?;
+    let mut out = std::io::stdout();
+    let word = pick_word(&own_words(), f64::from(now_ms() as u32 % 1_000) / 1_000.0).done.clone();
+    let mut shot = OneShot::begin(&mut engine, place.cwd, prompt, mode, &place.config.model, &word);
+    for event in inbox {
+        let Event::Engine(incoming) = event else { continue };
+        if let Step::Done(code) = shot.handle(&mut engine, incoming, &place.ctx(), &mut out) {
+            let _ = out.flush();
+            return Ok(code);
+        }
+    }
+    Ok(1)
+}
+
+/// What the interactive loops wait for.
 enum Event {
     /// A line from the engine.
     Engine(Incoming),
-    /// A line the user sent.
+    /// A line the user sent (plain mode).
     Line(String),
-    /// The input ended.
+    /// The input ended (plain mode).
     InputEnd,
+    /// A key, a paste or a new window size (live interface).
+    Terminal(TermEvent),
     /// The gateway's answer to "which models are there".
     Models(Result<Vec<String>, String>),
 }
 
-/// Read the input on its own thread, so the engine's lines are not held up.
+/// Read the input's lines on their own thread, so the engine's lines are not held up.
 fn read_lines(sender: mpsc::Sender<Event>) {
     std::thread::spawn(move || {
         for line in std::io::stdin().lines().map_while(Result::ok) {
@@ -74,38 +170,32 @@ fn read_lines(sender: mpsc::Sender<Event>) {
     });
 }
 
-/// Ask the gateway for its models on another thread; the answer comes back as an event.
-fn list_models(config: &Config, env: &Env, sender: mpsc::Sender<Event>) {
-    let (base_url, key) = (config.base_url.clone(), env.filled(KEY_NAME).unwrap_or_default().to_string());
-    std::thread::spawn(move || {
-        let _ = sender.send(Event::Models(fetch_models(&base_url, &key)));
-    });
-}
-
 /// The session as plain lines: a prompt, a line, the rows it leads to.
-fn interactive(config: &Config, env: &Env, cwd: &str, flags: &Flags) -> Result<i32, Fault> {
+fn plain(place: &Place, flags: &Flags) -> Result<i32, Fault> {
     let (sender, inbox) = mpsc::channel();
-    let to_session = sender.clone();
-    let mut engine = Engine::start(config, env, move |incoming| {
-        let _ = to_session.send(Event::Engine(incoming));
-    })?;
+    let mut engine = place.engine(&sender)?;
     read_lines(sender.clone());
     let mut out = std::io::stdout();
-    let theme = Theme::new(color_support(out.is_terminal(), env));
-    let (home, utc_offset) = (home_dir(), utc_offset());
-    let setup = Setup { config: config.clone(), cwd: cwd.to_string(), home: home.clone(), utc_offset, words: own_words(), live: false, collapse: Collapse::Looks };
-    let mut session = Session::new(setup);
+    let mut session = place.session(false);
     session.open(&mut engine, env!("CARGO_PKG_VERSION"), flags.resume.as_deref(), flags.continue_last);
     let (mut plain, mut ended) = (Plain::default(), false);
     for event in inbox {
-        ended |= matches!(event, Event::InputEnd);
-        apply(event, &mut session, &mut engine, &mut plain);
+        session.log.now = now_ms();
+        match event {
+            Event::Engine(incoming) => session.incoming(&mut engine, incoming),
+            Event::Line(line) => {
+                plain.typed();
+                session.line(&mut engine, &line);
+            }
+            Event::InputEnd => ended = true,
+            Event::Models(models) => session.models_listed(models),
+            Event::Terminal(_) => {}
+        }
         if ended {
             session.drain(&mut engine);
         }
-        let ctx = Ctx { theme, width: terminal_width(), cwd: Some(cwd), home: &home, verbose: false, now: now_ms(), utc_offset };
-        plain.draw(&session, &ctx, &mut out);
-        if let Some(farewell) = carry_out(&mut session, config, env, &sender, &mut out) {
+        plain.draw(&session, &place.ctx(), &mut out);
+        if let Some(farewell) = place.carry_out(&mut session, &sender, &mut out) {
             print!("{farewell}");
             return Ok(0);
         }
@@ -113,63 +203,85 @@ fn interactive(config: &Config, env: &Env, cwd: &str, flags: &Flags) -> Result<i
     Ok(1)
 }
 
-/// Hand one event to the session.
-fn apply(event: Event, session: &mut Session, engine: &mut Engine, plain: &mut Plain) {
-    session.log.now = now_ms();
+/// The terminal as the live interface needs it: keys arrive one by one, and a
+/// paste arrives whole. Dropping it gives the terminal back.
+struct RawTerminal;
+
+impl RawTerminal {
+    fn enter() -> Result<RawTerminal, Fault> {
+        let failed = |error: std::io::Error| Fault::Config(format!("Cannot take over the terminal: {error}. Try --plain."));
+        enable_raw_mode().map_err(failed)?;
+        crossterm::execute!(std::io::stdout(), EnableBracketedPaste).map_err(failed)?;
+        Ok(RawTerminal)
+    }
+}
+
+impl Drop for RawTerminal {
+    fn drop(&mut self) {
+        let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
+        let _ = disable_raw_mode();
+    }
+}
+
+/// Read keys on their own thread.
+fn read_terminal(sender: mpsc::Sender<Event>) {
+    std::thread::spawn(move || {
+        while let Ok(event) = crossterm::event::read() {
+            if sender.send(Event::Terminal(event)).is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// How often the working row moves.
+const TICK: Duration = Duration::from_millis(100);
+/// How long the loop sleeps when nothing runs.
+const IDLE: Duration = Duration::from_millis(1_000);
+
+/// The live interface: the conversation in the terminal's scrollback, the input area under it.
+fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
+    let (sender, inbox) = mpsc::channel();
+    let mut engine = place.engine(&sender)?;
+    let raw = RawTerminal::enter()?;
+    read_terminal(sender.clone());
+    let mut out = std::io::stdout();
+    let mut session = place.session(true);
+    session.open(&mut engine, env!("CARGO_PKG_VERSION"), flags.resume.as_deref(), flags.continue_last);
+    let (mut tui, mut ticked) = (Tui::new(&place.config.home, place.cwd), Instant::now());
+    loop {
+        let first = inbox.recv_timeout(if session.busy { TICK } else { IDLE }).ok();
+        for event in first.into_iter().chain(inbox.try_iter()) {
+            session.log.now = now_ms();
+            live_event(event, &mut tui, &mut session, &mut engine);
+        }
+        if ticked.elapsed() >= TICK {
+            tui.tick();
+            ticked = Instant::now();
+        }
+        let farewell = place.carry_out(&mut session, &sender, &mut out);
+        let text = if farewell.is_some() { tui.close(&session, &place.ctx()) } else { tui.draw(&session, &place.ctx(), terminal_size().1) };
+        let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+        if let Some(farewell) = farewell {
+            drop(raw);
+            print!("{}{farewell}", if farewell.is_empty() { "" } else { "\n" });
+            return Ok(0);
+        }
+    }
+}
+
+/// Hand one event to the live interface or the session.
+fn live_event(event: Event, tui: &mut Tui, session: &mut Session, engine: &mut Engine) {
     match event {
         Event::Engine(incoming) => session.incoming(engine, incoming),
-        Event::Line(line) => {
-            plain.typed();
-            session.line(engine, &line);
+        Event::Terminal(TermEvent::Key(key)) => {
+            if let Some(key) = editor_key(&key) {
+                tui.key(key, session, engine, now_ms());
+            }
         }
-        Event::InputEnd => {}
+        Event::Terminal(TermEvent::Paste(text)) => tui.paste(&text),
+        Event::Terminal(TermEvent::Resize(..)) => tui.resized(),
         Event::Models(models) => session.models_listed(models),
+        Event::Terminal(_) | Event::Line(_) | Event::InputEnd => {}
     }
-}
-
-/// Do what the session asked of the interface. Returns the last words when it is time to leave.
-fn carry_out(session: &mut Session, config: &Config, env: &Env, sender: &mpsc::Sender<Event>, out: &mut dyn Write) -> Option<String> {
-    let mut farewell = None;
-    for effect in std::mem::take(&mut session.effects) {
-        match effect {
-            Effect::Quit(text) => farewell = Some(text),
-            Effect::Copy(text) => copy_text(&text, out),
-            Effect::ListModels => list_models(config, env, sender.clone()),
-            Effect::SetView(_) => {}
-        }
-    }
-    farewell
-}
-
-fn terminal_width() -> usize {
-    crossterm::terminal::size().map_or(100, |(columns, _)| usize::from(columns)).clamp(20, 200)
-}
-
-/// The folder to work in, created when missing, in its real form.
-fn working_folder(flags: &Flags) -> Result<String, Fault> {
-    let asked = flags.cwd.clone().unwrap_or_else(|| ".".to_string());
-    let failed = |error: std::io::Error| Fault::Config(format!("Cannot use the folder {asked}: {error}"));
-    std::fs::create_dir_all(&asked).map_err(failed)?;
-    Ok(std::fs::canonicalize(&asked).map_err(failed)?.to_string_lossy().into_owned())
-}
-
-fn one_shot(config: &Config, env: &Env, cwd: &str, prompt: &str, mode: Mode) -> Result<i32, Fault> {
-    let (sender, inbox) = mpsc::channel();
-    let mut engine = Engine::start(config, env, move |incoming| {
-        let _ = sender.send(incoming);
-    })?;
-    let mut out = std::io::stdout();
-    let theme = Theme::new(color_support(out.is_terminal(), env));
-    let width = terminal_width();
-    let (home, utc_offset) = (home_dir(), utc_offset());
-    let word = pick_word(&own_words(), f64::from(now_ms() as u32 % 1_000) / 1_000.0).done.clone();
-    let mut shot = OneShot::begin(&mut engine, cwd, prompt, mode, &config.model, &word);
-    for incoming in inbox {
-        let ctx = Ctx { theme, width, cwd: Some(cwd), home: &home, verbose: false, now: now_ms(), utc_offset };
-        if let Step::Done(code) = shot.handle(&mut engine, incoming, &ctx, &mut out) {
-            let _ = out.flush();
-            return Ok(code);
-        }
-    }
-    Ok(1)
 }

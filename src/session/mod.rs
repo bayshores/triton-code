@@ -94,6 +94,8 @@ pub struct Session {
     pub model: String,
     /// A turn or a shell command is running.
     pub busy: bool,
+    /// What runs is the user's own shell command.
+    pub shell: bool,
     /// The session is over.
     pub done: bool,
     /// The skills the engine found.
@@ -110,6 +112,7 @@ pub struct Session {
     pub(crate) listed: Vec<(String, String)>,
     pub(crate) plan: String,
     pub(crate) plan_fresh: bool,
+    pub(crate) stopping: bool,
 }
 
 /// The command in a shell line ("" for a bare "!"), or `None` when the line is not one.
@@ -126,7 +129,7 @@ impl Session {
         let (mode, model) = (setup.config.mode, setup.config.model.clone());
         let (waiting, asks, sent) = (VecDeque::new(), VecDeque::new(), HashMap::new());
         let feed = FeedState::default();
-        Session { log, feed, mode, model, busy: false, done: false, skills: Vec::new(), word, effects: Vec::new(), setup, thread: None, waiting, asks, sent, listed: Vec::new(), plan: String::new(), plan_fresh: false }
+        Session { log, feed, mode, model, busy: false, shell: false, done: false, skills: Vec::new(), word, effects: Vec::new(), setup, thread: None, waiting, asks, sent, listed: Vec::new(), plan: String::new(), plan_fresh: false, stopping: false }
     }
 
     /// Show the header and open a conversation: a fresh one, the one named by
@@ -181,6 +184,11 @@ impl Session {
         self.busy || self.thread.is_none() || self.sent.values().any(|sent| *sent == Sent::Threads)
     }
 
+    /// The typed lines that wait for the turn in progress to end, oldest first.
+    pub fn waiting_lines(&self) -> Vec<String> {
+        self.waiting.iter().cloned().collect()
+    }
+
     /// How many typed lines wait for the turn in progress to end.
     pub fn waiting(&self) -> usize {
         self.waiting.len()
@@ -214,7 +222,7 @@ impl Session {
         self.log.user(shown);
         let asked = link.request("thread/shellCommand", json!({ "threadId": thread, "command": command }));
         self.sent.insert(asked, Sent::Other("The shell command"));
-        self.busy = true;
+        (self.busy, self.shell) = (true, true);
     }
 
     /// Route the lines that waited, in the order they were typed, until one starts a turn.
@@ -236,6 +244,7 @@ impl Session {
         let Some((thread, turn)) = running else { return self.busy };
         let asked = link.request("turn/interrupt", json!({ "threadId": thread, "turnId": turn }));
         self.sent.insert(asked, Sent::Other("Stopping the turn"));
+        self.stopping = true;
         true
     }
 

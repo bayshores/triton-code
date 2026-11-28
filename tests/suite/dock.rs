@@ -1,0 +1,159 @@
+//! The input area: its rows, the lists, the key list and the approval dialog.
+
+use serde_json::json;
+use triton_code::approval::{change_card, command_card, plan_card};
+use triton_code::args::Mode;
+use triton_code::commands::MenuItem;
+use triton_code::dock::{Dock, DockState, Spot, build_dock, layout_input, list_matches};
+use triton_code::rows::Ctx;
+use triton_code::theme::PLAIN;
+use triton_code::transcript::{ChangeKind, FileChange};
+
+const CTX: Ctx = Ctx { theme: PLAIN, width: 60, cwd: Some("/work"), home: "/home/x", verbose: false, now: 0, utc_offset: 0 };
+
+const BASE: DockState = DockState {
+    mode: Mode::Auto, model: "api-glm-5.3", branch: "main", context: Some(4), busy: false, seconds: 0, tokens: 0, frame: 0,
+    word: "Surfing", shell: false, asking: None, choice: 0, chars: &[], cursor: 0, queued: &[], menu: 0, menu_off: false,
+    help: false, notice: "", skills: &[], files: &[],
+};
+
+fn chars(text: &str) -> Vec<char> {
+    text.chars().collect()
+}
+
+fn typed<'a>(chars: &'a [char]) -> DockState<'a> {
+    DockState { chars, cursor: chars.len(), ..BASE }
+}
+
+fn dock(state: &DockState) -> Dock {
+    build_dock(state, &CTX)
+}
+
+#[test]
+fn the_idle_area_is_a_rule_the_prompt_a_rule_the_status_row_and_the_mode_row() {
+    let made = dock(&BASE);
+    let rule = "─".repeat(60);
+    assert_eq!(made.lines, ["", rule.as_str(), "ψ ", rule.as_str(), "  api-glm-5.3 · main · 4% context", "  auto · shift+tab switches · / commands · ? keys"]);
+    assert_eq!((made.row, made.col), (2, 2));
+    let bare = dock(&DockState { branch: "", context: None, mode: Mode::Plan, ..BASE });
+    assert_eq!(&bare.lines[4..], ["  api-glm-5.3", "  plan · shift+tab switches · / commands · ? keys"]);
+}
+
+#[test]
+fn a_turn_shows_the_wave_the_word_the_seconds_and_the_tokens() {
+    let made = dock(&DockState { busy: true, seconds: 4, tokens: 651, frame: 2, ..BASE });
+    assert_eq!(&made.lines[..3], ["", "≋ Surfing… 4s · 651 tokens", ""]);
+    assert_eq!(made.lines.last().map(String::as_str), Some("  auto · esc stops the turn · enter queues a message"));
+    let fresh = dock(&DockState { busy: true, ..BASE });
+    assert_eq!(fresh.lines[1], "∼ Surfing…");
+    let shell = dock(&DockState { busy: true, shell: true, seconds: 2, tokens: 9_000, ..BASE });
+    assert_eq!(shell.lines[1], "∼ Running… 2s · 9.0k tokens");
+}
+
+#[test]
+fn messages_typed_during_a_turn_wait_above_the_working_row() {
+    let queued = ["first  one\nmore".to_string(), "second".to_string()];
+    let made = dock(&DockState { busy: true, seconds: 1, queued: &queued, ..BASE });
+    assert_eq!(&made.lines[..6], ["", "▌ first one more", "▌ second", "  queued · sends when this turn ends", "", "∼ Surfing… 1s"]);
+}
+
+#[test]
+fn long_input_wraps_between_words_under_the_prompt_and_every_character_has_a_place() {
+    let (rows, spots) = layout_input(&chars(&"a".repeat(45)), 40, 0);
+    assert_eq!(rows, [format!("ψ {}", "a".repeat(37)), format!("  {}", "a".repeat(8))]);
+    assert_eq!(spots[45], Spot { row: 1, col: 10 });
+    let (rows, spots) = layout_input(&chars("one two three four"), 14, 0);
+    assert_eq!(rows, ["ψ one two ", "  three four"]);
+    assert_eq!((spots[18], spots[8]), (Spot { row: 1, col: 12 }, Spot { row: 1, col: 2 }));
+    let (rows, spots) = layout_input(&chars("ab\ncd"), 40, 0);
+    assert_eq!(rows, ["ψ ab", "  cd"]);
+    assert_eq!(spots[3], Spot { row: 1, col: 2 });
+}
+
+#[test]
+fn a_shell_line_has_its_own_prompt_and_hint() {
+    let line = chars("!ls -la");
+    let made = dock(&typed(&line));
+    assert_eq!(made.lines[2], "! ls -la");
+    assert_eq!((made.row, made.col), (2, 8));
+    assert_eq!(made.lines.last().map(String::as_str), Some("  shell command · runs here · the agent sees the output"));
+}
+
+#[test]
+fn a_slash_opens_the_commands_and_a_dollar_sign_the_skills() {
+    let names = |text: &str, skills: &[MenuItem]| list_matches(text, skills).into_iter().map(|item| item.name).collect::<Vec<_>>();
+    assert_eq!(names("/mo", &[]), ["/model", "/mode"]);
+    assert_eq!(names("/mode", &[]), ["/mode", "/model"]);
+    assert!(names("/mode sup", &[]).is_empty() && names("hello", &[]).is_empty());
+    let skills = [MenuItem { name: "$retide".to_string(), about: "Again.".to_string() }, MenuItem { name: "$tide-word".to_string(), about: "Gives the tide word.".to_string() }];
+    assert_eq!(names("$ti", &skills), ["$tide-word", "$retide"]);
+    let line = chars("/mo");
+    let made = dock(&DockState { menu: 1, ..typed(&line) });
+    assert_eq!(&made.lines[..4], ["", "    /model        Show or switch the model", "  ▸ /mode         Switch: supervised | edits | auto | full …", "─".repeat(60).as_str()]);
+    assert_eq!(made.list.map(|list| (list.top, list.start, list.count)), Some((1, 0, 2)));
+    assert_eq!(made.input.0, 4);
+    assert!(dock(&DockState { menu_off: true, ..typed(&line) }).list.is_none());
+}
+
+#[test]
+fn a_long_list_shows_a_window_that_follows_the_chosen_row() {
+    let line = chars("/");
+    let top = dock(&typed(&line));
+    assert_eq!(top.list.map(|list| (list.start, list.count)), Some((0, 6)));
+    assert_eq!(top.lines[7], "    12 more · ↑↓ to move, or keep typing");
+    let down = dock(&DockState { menu: 9, ..typed(&line) });
+    assert_eq!(down.list.map(|list| (list.start, list.count)), Some((4, 6)));
+    assert!(down.lines[6].starts_with("  ▸ /config"));
+}
+
+#[test]
+fn files_for_a_mention_are_listed_with_a_long_path_keeping_its_end() {
+    let line = chars("see @ma");
+    let files = ["src/main.rs".to_string(), format!("{}/main.rs", "deep".repeat(20))];
+    let made = dock(&DockState { files: &files, ..typed(&line) });
+    assert_eq!(made.lines[1], "  ▸ src/main.rs");
+    assert!(made.lines[2].starts_with("    …") && made.lines[2].ends_with("/main.rs"));
+}
+
+#[test]
+fn the_key_list_takes_the_place_of_the_bottom_rows() {
+    let made = dock(&DockState { help: true, ..BASE });
+    assert_eq!(made.lines.len(), 4 + 12);
+    assert_eq!(made.lines[4], "  /          commands");
+    let wide = build_dock(&DockState { help: true, ..BASE }, &Ctx { width: 100, ..CTX });
+    assert_eq!(wide.lines[4], "  /          commands           $          skills             @          mention a file");
+    assert_eq!(wide.lines.len(), 4 + 4);
+}
+
+#[test]
+fn a_notice_takes_the_mode_row() {
+    let made = dock(&DockState { notice: "Press ctrl+c again to exit", ..BASE });
+    assert_eq!(made.lines.last().map(String::as_str), Some("  Press ctrl+c again to exit"));
+}
+
+#[test]
+fn a_command_s_approval_shows_the_command_the_question_and_numbered_answers() {
+    let card = command_card(&json!({ "command": "/bin/zsh -lc 'touch a.txt'", "reason": "needs to write", "availableDecisions": ["accept", "cancel"] }));
+    let made = dock(&DockState { asking: Some(&card), choice: 1, ..BASE });
+    let dashes = "╌".repeat(60);
+    let expected = [
+        "", &format!("── approve {}", "─".repeat(49)), " Run command", " needs to write", &dashes, "  touch a.txt", &dashes,
+        " Run this command?", "   1. Yes", " ▸ 2. No", "", " ↑↓ choose · enter confirm · 1-9 pick · esc says no",
+    ];
+    assert_eq!(made.lines, expected);
+    assert_eq!((made.answers.clone(), made.row, made.col), (vec![8, 9], 9, 0));
+}
+
+#[test]
+fn a_change_s_approval_shows_the_numbered_lines_and_a_plan_s_only_the_question() {
+    let file = FileChange { path: "/work/p.txt".to_string(), kind: ChangeKind::Add, diff: "one\ntwo\n".to_string() };
+    let card = change_card(&[file], &json!({}), Some("/work"), "/home/x");
+    let made = dock(&DockState { asking: Some(&card), ..BASE });
+    let at = made.lines.iter().position(|row| row.starts_with('╌')).expect("a preview");
+    assert_eq!(&made.lines[at + 1..at + 4], [" p.txt", " 1 +one", " 2 +two"]);
+    assert!(made.lines.contains(&" Create p.txt?".to_string()) && made.lines.contains(&" ▸ 1. Yes".to_string()));
+    let plan = plan_card("# Steps\n1. Read");
+    let made = dock(&DockState { asking: Some(&plan), ..BASE });
+    assert!(!made.lines.iter().any(|row| row.contains("Steps") || row.starts_with('╌')));
+    assert_eq!(&made.lines[made.answers[0]..made.answers[0] + 3], [" ▸ 1. Yes, in auto mode", "   2. Yes, in edits mode", "   3. No, keep planning"]);
+}

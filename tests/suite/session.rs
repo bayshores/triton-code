@@ -217,6 +217,9 @@ fn stopping_interrupts_the_running_turn_and_does_nothing_when_idle() {
     notice(&mut session, &mut link, "turn/started", json!({ "turn": { "id": "u1" } }));
     assert!(session.stop(&mut link));
     assert_eq!(link.requests.last(), Some(&("turn/interrupt".to_string(), json!({ "threadId": "t1", "turnId": "u1" }))));
+    notice(&mut session, &mut link, "turn/completed", json!({ "turn": { "status": "interrupted" } }));
+    assert_eq!(rows(&session).last().map(String::as_str), Some("≈ Stopped"));
+    assert!(!session.busy);
 }
 
 #[test]

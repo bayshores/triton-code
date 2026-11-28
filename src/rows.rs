@@ -181,6 +181,11 @@ fn change_rows(step: &Step, all: bool, ctx: &Ctx) -> Vec<String> {
     rows
 }
 
+/// The lines of a change that is asked about, every file named.
+pub fn change_preview(files: &[FileChange], ctx: &Ctx) -> Vec<String> {
+    files.iter().flat_map(|file| file_rows(file, true, ctx)).collect()
+}
+
 fn file_rows(file: &FileChange, named: bool, ctx: &Ctx) -> Vec<String> {
     let lines = diff_lines(file);
     let digits = lines.iter().filter_map(|line| line.number).max().unwrap_or(1).to_string().len();

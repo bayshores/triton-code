@@ -1,0 +1,284 @@
+//! The live interface: keys in, session calls and drawn rows out.
+
+use serde_json::{Value, json};
+use triton_code::args::Mode;
+use triton_code::config::Config;
+use triton_code::editor::{Key, Press};
+use triton_code::protocol::Incoming;
+use triton_code::rows::Ctx;
+use triton_code::session::{Session, Setup};
+use triton_code::theme::{PLAIN, strip_ansi};
+use triton_code::transcript::Collapse;
+use triton_code::tui::Tui;
+use triton_code::words::own_words;
+
+use crate::{FakeLink, temp_dir};
+
+fn ctx(now: u64) -> Ctx<'static> {
+    Ctx { theme: PLAIN, width: 60, cwd: Some("/work"), home: "/home/x", verbose: false, now, utc_offset: 0 }
+}
+
+struct Rig {
+    home: std::path::PathBuf,
+    tui: Tui,
+    session: Session,
+    link: FakeLink,
+    now: u64,
+}
+
+/// An interface on a session whose conversation "t1" is open.
+fn rig(name: &str) -> Rig {
+    let home = temp_dir(name);
+    let cwd = temp_dir(&format!("{name}-cwd")).to_string_lossy().into_owned();
+    let config = Config { home: home.clone(), base_url: "https://gateway.test".to_string(), model: "api-glm-5.3".to_string(), mode: Mode::Auto };
+    let setup = Setup { config, cwd: cwd.clone(), home: "/home/x".to_string(), utc_offset: 0, words: own_words(), live: true, collapse: Collapse::Looks };
+    let (mut session, mut link) = (Session::new(setup), FakeLink::default());
+    session.open(&mut link, "0.1.0", None, false);
+    session.incoming(&mut link, Incoming::Answer { id: 2, outcome: Ok(json!({ "thread": { "id": "t1" } })) });
+    Rig { tui: Tui::new(&home, &cwd), home, session, link, now: 10_000 }
+}
+
+impl Rig {
+    fn key(&mut self, key: Key) {
+        self.tui.key(key, &mut self.session, &mut self.link, self.now);
+    }
+
+    fn press(&mut self, press: Press) {
+        self.key(Key::plain(press));
+    }
+
+    fn kind(&mut self, text: &str) {
+        text.chars().for_each(|character| self.press(Press::Char(character)));
+    }
+
+    fn lines(&mut self) -> Vec<String> {
+        self.tui.dock(&self.session, &ctx(self.now)).lines
+    }
+
+    fn notice(&mut self, method: &str, params: Value) {
+        self.session.incoming(&mut self.link, Incoming::Notice { method: method.to_string(), params });
+    }
+
+    fn start_turn(&mut self) {
+        self.kind("go");
+        self.press(Press::Return);
+        self.notice("turn/started", json!({ "turn": { "id": "u1" } }));
+    }
+
+    fn ask(&mut self) {
+        let params = json!({ "itemId": "c1", "command": "/bin/zsh -lc 'touch a'", "availableDecisions": ["accept", "cancel"] });
+        self.session.incoming(&mut self.link, Incoming::Ask { id: json!(9), method: "item/commandExecution/requestApproval".to_string(), params });
+    }
+
+    fn sent(&self) -> Vec<&str> {
+        self.link.requests.iter().skip(2).map(|(method, _)| method.as_str()).collect()
+    }
+}
+
+#[test]
+fn return_sends_the_line_and_the_input_is_empty_again_and_an_empty_line_is_not_sent() {
+    let mut rig = rig("tui-send");
+    rig.press(Press::Return);
+    rig.kind("  ");
+    rig.press(Press::Return);
+    assert!(rig.sent().is_empty());
+    rig.kind("hello");
+    assert_eq!(rig.lines()[2], "ψ hello");
+    rig.press(Press::Return);
+    assert_eq!(rig.link.requests[2].1["input"][0]["text"], "hello");
+    assert_eq!(rig.lines()[4], "ψ ");
+}
+
+#[test]
+fn a_backslash_then_return_starts_a_new_line_instead_of_sending() {
+    let mut rig = rig("tui-newline");
+    rig.kind("one\\");
+    rig.press(Press::Return);
+    rig.kind("two");
+    assert_eq!(&rig.lines()[2..4], ["ψ one", "  two"]);
+    assert!(rig.sent().is_empty());
+}
+
+#[test]
+fn a_line_typed_during_a_turn_waits_above_the_input_and_a_command_runs_at_once() {
+    let mut rig = rig("tui-queue");
+    rig.start_turn();
+    rig.kind("next");
+    rig.press(Press::Return);
+    rig.kind("/mode edits");
+    rig.press(Press::Return);
+    assert_eq!(&rig.lines()[1..3], ["▌ next", "  queued · sends when this turn ends"]);
+    assert_eq!((rig.session.mode, rig.sent()), (Mode::Edits, vec!["turn/start"]));
+    rig.notice("turn/completed", json!({ "turn": { "status": "completed" } }));
+    assert_eq!(rig.link.requests[3].1["input"][0]["text"], "next");
+}
+
+#[test]
+fn an_approval_takes_the_input_s_place_arrows_move_and_return_confirms_after_a_short_guard() {
+    let mut rig = rig("tui-approve");
+    rig.start_turn();
+    rig.ask();
+    assert!(rig.lines().contains(&" ▸ 1. Yes".to_string()));
+    rig.press(Press::Return);
+    assert!(rig.link.replies.is_empty(), "the guard time has not passed");
+    rig.now += 400;
+    rig.kind("still typing");
+    rig.now += 400;
+    rig.press(Press::Return);
+    assert!(rig.link.replies.is_empty(), "typing starts the guard time again");
+    rig.press(Press::Down);
+    assert!(rig.lines().contains(&" ▸ 2. No".to_string()));
+    rig.press(Press::Up);
+    rig.now += 600;
+    rig.press(Press::Return);
+    assert_eq!(rig.link.replies, [(json!(9), json!({ "decision": "accept" }))]);
+    assert!(rig.session.asking().is_none());
+}
+
+#[test]
+fn a_digit_picks_an_answer_escape_says_no_and_other_keys_do_nothing() {
+    let mut rig = rig("tui-answers");
+    rig.start_turn();
+    rig.ask();
+    rig.lines();
+    rig.now += 600;
+    rig.kind("x7");
+    assert!(rig.link.replies.is_empty());
+    rig.kind("2");
+    assert_eq!(rig.link.replies[0].1, json!({ "decision": "cancel" }));
+    rig.ask();
+    rig.lines();
+    rig.now += 600;
+    rig.press(Press::Escape);
+    assert_eq!(rig.link.replies[1].1, json!({ "decision": "cancel" }));
+    assert_eq!(rig.tui.editor.text(), "");
+}
+
+#[test]
+fn ctrl_c_clears_typed_text_and_with_none_the_second_press_exits() {
+    let mut rig = rig("tui-ctrl-c");
+    rig.kind("abc");
+    rig.key(Key::ctrl('c'));
+    assert_eq!((rig.tui.editor.text(), rig.session.done), (String::new(), false));
+    rig.key(Key::ctrl('c'));
+    assert_eq!(rig.lines().last().map(String::as_str), Some("  Press ctrl+c again to exit"));
+    rig.now += 3_000;
+    rig.key(Key::ctrl('c'));
+    assert!(!rig.session.done, "too late: this press counts as the first");
+    rig.now += 500;
+    rig.key(Key::ctrl('c'));
+    assert!(rig.session.done);
+}
+
+#[test]
+fn ctrl_c_and_escape_stop_a_turn_on_the_first_press() {
+    let mut rig = rig("tui-stop");
+    rig.start_turn();
+    rig.key(Key::ctrl('c'));
+    rig.press(Press::Escape);
+    assert_eq!(rig.sent(), ["turn/start", "turn/interrupt", "turn/interrupt"]);
+    assert!(!rig.session.done);
+}
+
+#[test]
+fn when_idle_two_escapes_clear_the_input_and_one_leaves_a_bare_shell_mark() {
+    let mut rig = rig("tui-escape");
+    rig.kind("abc");
+    rig.press(Press::Escape);
+    assert_eq!(rig.tui.editor.text(), "abc");
+    rig.now += 300;
+    rig.press(Press::Escape);
+    assert_eq!(rig.tui.editor.text(), "");
+    rig.kind("!");
+    rig.press(Press::Escape);
+    assert_eq!(rig.tui.editor.text(), "");
+}
+
+#[test]
+fn shift_tab_switches_the_mode_and_ctrl_d_on_an_empty_line_leaves() {
+    let mut rig = rig("tui-mode");
+    rig.key(Key { shift: true, ..Key::plain(Press::Tab) });
+    assert_eq!(rig.session.mode, Mode::Supervised);
+    assert!(rig.lines().last().is_some_and(|row| row.starts_with("  supervised · ")));
+    rig.key(Key::ctrl('d'));
+    assert!(rig.session.done);
+}
+
+#[test]
+fn a_slash_opens_the_command_list_arrows_pick_tab_fills_in_and_escape_hides_it() {
+    let mut rig = rig("tui-list");
+    rig.kind("/mo");
+    assert_eq!(&rig.lines()[1..3], ["  ▸ /model        Show or switch the model", "    /mode         Switch: supervised | edits | auto | full …"]);
+    rig.press(Press::Down);
+    rig.press(Press::Tab);
+    assert_eq!(rig.tui.editor.text(), "/mode");
+    rig.press(Press::Escape);
+    assert!(!rig.lines()[1].contains("/mode "), "the list is put away");
+    rig.kind("l");
+    assert!(rig.lines()[1].contains("/model"), "typing brings it back");
+    rig.press(Press::Return);
+    assert!(rig.tui.editor.text().is_empty() && rig.sent().is_empty());
+    assert!(rig.session.log.entries.len() > 1, "the picked command ran");
+}
+
+#[test]
+fn a_question_mark_on_an_empty_line_lists_the_keys_and_the_next_key_puts_them_away() {
+    let mut rig = rig("tui-help");
+    rig.kind("?");
+    assert_eq!((rig.tui.editor.text(), rig.lines()[4].as_str()), (String::new(), "  /          commands"));
+    rig.kind("a");
+    assert_eq!(rig.tui.editor.text(), "a");
+    assert!(rig.lines().last().is_some_and(|row| row.starts_with("  auto")));
+    rig.kind("?");
+    assert_eq!(rig.tui.editor.text(), "a?");
+}
+
+#[test]
+fn an_at_sign_opens_the_file_list_and_tab_or_return_fills_in_the_path_without_sending() {
+    let mut rig = rig("tui-files");
+    let folder = std::path::PathBuf::from(rig.link.requests[1].1["cwd"].as_str().expect("a folder"));
+    std::fs::write(folder.join("main.rs"), "").expect("a file");
+    std::fs::write(folder.join("notes.md"), "").expect("a file");
+    rig.kind("see @ma");
+    assert_eq!(rig.lines()[1], "  ▸ main.rs");
+    rig.press(Press::Return);
+    assert_eq!(rig.tui.editor.text(), "see @main.rs ");
+    assert!(rig.sent().is_empty());
+    rig.kind("@no");
+    rig.press(Press::Escape);
+    assert_eq!(rig.tui.editor.text(), "see @main.rs @no");
+    assert!(!rig.lines()[1].contains("notes.md"));
+}
+
+#[test]
+fn sent_lines_are_saved_and_are_there_for_the_up_arrow_in_the_next_session() {
+    let mut rig = rig("tui-history");
+    rig.kind("remember me");
+    rig.press(Press::Return);
+    let cwd = rig.link.requests[1].1["cwd"].as_str().expect("a folder").to_string();
+    let mut next = Tui::new(&rig.home, &cwd);
+    let mut session = rig.session;
+    next.key(Key::plain(Press::Up), &mut session, &mut rig.link, 0);
+    assert_eq!(next.editor.text(), "remember me");
+}
+
+#[test]
+fn final_rows_are_printed_once_and_rows_that_can_change_stay_above_the_input() {
+    let mut rig = rig("tui-draw");
+    let first = strip_ansi(&rig.tui.draw(&rig.session, &ctx(rig.now), 40));
+    assert!(first.contains("Triton Code 0.1.0") && first.contains("ψ "));
+    assert_eq!(rig.tui.draw(&rig.session, &ctx(rig.now), 40), "");
+    rig.start_turn();
+    rig.notice("item/agentMessage/delta", json!({ "itemId": "m1", "delta": "Half a li" }));
+    let streaming = strip_ansi(&rig.tui.draw(&rig.session, &ctx(rig.now), 40));
+    assert!(streaming.contains("▌ go\r\n") && streaming.contains("  Half a li\r\n"), "{streaming:?}");
+    rig.notice("item/agentMessage/delta", json!({ "itemId": "m1", "delta": "ne." }));
+    rig.notice("item/completed", json!({ "item": { "type": "agentMessage", "id": "m1", "text": "Half a line." } }));
+    rig.notice("turn/completed", json!({ "turn": { "status": "completed", "durationMs": 1200 } }));
+    let done = strip_ansi(&rig.tui.draw(&rig.session, &ctx(rig.now), 40));
+    assert!(done.contains("  Half a line.\r\n") && !done.contains("▌ go") && !done.contains("Half a li\r"), "{done:?}");
+    assert_eq!(done.matches("ψ ").count(), 1, "one write: the rows, then the input area once");
+    let closed = rig.tui.close(&rig.session, &ctx(rig.now));
+    assert!(closed.ends_with("\u{1b}[J") || closed.contains("\u{1b}[J"));
+    assert_eq!(rig.tui.draw(&rig.session, &ctx(rig.now), 40), "");
+}

@@ -67,7 +67,7 @@ impl Session {
     fn request_failed(&mut self, link: &mut dyn Link, what: &str, reason: &str) {
         self.fail(what, reason);
         if self.feed.turn.is_none() {
-            self.busy = false;
+            (self.busy, self.shell) = (false, false);
             self.release(link);
         }
     }
@@ -124,7 +124,11 @@ impl Session {
 
     /// A turn is over: a fresh plan is put to the user, else the lines that waited are sent.
     fn turn_ended(&mut self, link: &mut dyn Link) {
-        self.busy = false;
+        // A stopped shell command says so itself; a stopped turn would end without a word.
+        if std::mem::take(&mut self.stopping) && !self.shell {
+            self.note(&format!("{} Stopped", crate::look::WAVE));
+        }
+        (self.busy, self.shell) = (false, false);
         self.asks.clear();
         if self.feed.failed {
             let reason = self.last_note();
