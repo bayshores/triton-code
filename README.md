@@ -12,24 +12,46 @@ Triton Code draws the screen and asks the questions. The open-source
 [Codex](https://github.com/openai/codex) engine (Apache-2.0), run as a child
 program, talks to the model and runs the tools.
 
-## What you need
+## Install
 
-1. A TritonAI API key from UC San Diego, in the environment variable
-   `TRITONAI_API_KEY`. Triton Code reads it from the environment and never
-   writes it to a file.
-2. The `codex` program on your `PATH`. Install it the way the
-   [Codex README](https://github.com/openai/codex) describes. Tested with
-   `codex-cli 0.169.0`; check yours with `codex --version`.
-3. Rust 1.85 or newer, to build (`rustc --version`).
+You need [Node.js](https://nodejs.org) 18 or newer. It works on macOS, Linux
+and Windows.
 
-## Build and run
+```sh
+npm install -g https://github.com/bayshores/triton-code/releases/latest/download/triton-code.tgz
+```
+
+This installs the `triton-code` command and, beside it, the Codex engine it was
+tested with (`codex-cli 0.169.0`). A Codex you already have is not touched.
+
+## Your key
+
+Triton Code needs a TritonAI API key from UC San Diego in the environment
+variable `TRITONAI_API_KEY`. It reads the key from the environment and never
+writes it to a file.
+
+| System | Set the key |
+|---|---|
+| macOS, Linux | add `export TRITONAI_API_KEY="..."` to `~/.zshrc` or `~/.bashrc`, then open a new terminal |
+| Windows | run `setx TRITONAI_API_KEY "..."`, then open a new terminal window |
+
+## Run
+
+```sh
+cd your-project
+triton-code
+```
+
+## Build from source
+
+You need Rust 1.85 or newer and the `codex` program (`codex-cli 0.169.0`) on
+your `PATH`.
 
 ```sh
 git clone https://github.com/bayshores/triton-code
 cd triton-code
 cargo build --release
-export TRITONAI_API_KEY=...        # your key
-./target/release/triton-code       # start in the current folder
+./target/release/triton-code
 ```
 
 Other ways to start:
@@ -76,6 +98,37 @@ switches to full.
 The interface takes the whole screen. `/tui default` keeps the conversation in
 the terminal's own scrollback instead; `/tui fullscreen` switches back.
 
+## MCP servers and plugins
+
+An MCP server is a program, or an address on the web, that gives the agent
+more tools. A plugin is a package of skills and MCP servers. A marketplace is
+a folder or a Git repository that lists plugins.
+
+| Command | What it does |
+|---|---|
+| `/mcp` | list the MCP servers and their tools |
+| `/mcp add <name> <command> [arguments]` | add a program on this computer |
+| `/mcp add <name> <https address>` | add a server on the web |
+| `/mcp remove <name>` | remove one |
+| `/plugins` | list the plugins; `/plugins <word>` looks for one by name |
+| `/plugins market add <source>` | add a marketplace: a folder, `owner/repo`, or a Git address |
+| `/plugins add <name>` | install a plugin |
+| `/plugins remove <name>` | remove one |
+
+- **Secrets stay in your environment.** `/mcp add docs --env DOCS_KEY node server.js`
+  hands the program your variable `DOCS_KEY`; `--token-env NAME` before an
+  address names the variable that holds its access token. Only the name is
+  written down, never the value.
+- **Tools ask first.** In `supervised` and `edits` mode a tool of an MCP
+  server asks before it runs; you can allow it once, for the session, or for
+  good. In `auto` and `full` mode it runs without asking you.
+- **Both plugin formats load.** Marketplaces written for Codex
+  (`.agents/plugins/marketplace.json`) and for Claude Code
+  (`.claude-plugin/marketplace.json`) both work. From a plugin, its skills and
+  its MCP servers are used.
+- **Not built yet:** MCP servers that want a login in a browser. They are
+  listed, but their tools are not there.
+
 ## Settings and files
 
 | Variable | Meaning | Default |
@@ -84,19 +137,20 @@ the terminal's own scrollback instead; `/tui fullscreen` switches back.
 | `TRITON_MODEL` | the model | `api-glm-5.3` |
 | `TRITON_BASE_URL` | the gateway | `https://tritonai-api.ucsd.edu` |
 | `TRITON_CODE_HOME` | where Triton Code keeps its files | `~/.triton-code` |
-| `TRITON_CODEX_BIN` | the engine program | `codex` |
+| `TRITON_CODEX_BIN` | the engine program | `codex`; the npm install sets it |
 
 Triton Code keeps its files in `~/.triton-code`: `triton.json` (the saved mode,
 model and view; `/config` explains each value), the inputs you typed, and
-`codex/`, the engine's own folder with the saved conversations. It does not
-read or change `~/.codex`.
+`codex/`, the engine's own folder with the saved conversations, the MCP
+servers and the plugins. It does not read or change `~/.codex`.
 
 The agent reads an `AGENTS.md` file in your project at the start of each
 conversation; `/init` asks it to write one.
 
 ## Status, said plainly
 
-- **Early.** Version 0.1.0, built and tried by one person on macOS.
+- **Early.** Built and tried by one person on macOS. On Linux and Windows it
+  is checked by automated tests only: they install it and start it.
 - **Name and trident.** "Triton" and the trident are used without UC San
   Diego's permission. This is a personal project, not a university product.
 - **Your data.** Everything the agent reads is sent to the TritonAI gateway.
@@ -106,15 +160,21 @@ conversation; `/init` asks it to write one.
   is named above.
 - **Skills.** The engine also loads skills from `~/.agents/skills` if you have
   that folder; their names and descriptions are sent to the model.
+- **Plugins are other people's programs.** A plugin's MCP servers run on your
+  computer when a conversation starts. Install only what you trust. The engine
+  also downloads OpenAI's public plugin catalog, which `/plugins` lists as
+  `openai-api-curated`.
 - **Auto mode.** A second model decides what may run. It can be wrong. Use
   `supervised` or `edits` for work you cannot undo.
 
 ## Develop
 
 ```sh
-cargo test
-cargo clippy --all-targets
+./check.sh
 ```
+
+It runs the formatter, the linter with warnings as errors, and the tests. The
+rules for changes are in [AGENTS.md](AGENTS.md).
 
 ## License
 

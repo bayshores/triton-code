@@ -1,7 +1,7 @@
 //! The input area: its rows, the lists, the key list and the approval dialog.
 
 use serde_json::json;
-use triton_code::approval::{change_card, command_card, plan_card};
+use triton_code::approval::{change_card, command_card, plan_card, tool_card};
 use triton_code::args::Mode;
 use triton_code::commands::MenuItem;
 use triton_code::dock::{Dock, DockState, Spot, build_dock, layout_input, list_matches};
@@ -124,9 +124,9 @@ fn a_long_list_shows_a_window_that_follows_the_chosen_row() {
     let line = chars("/");
     let top = dock(&typed(&line));
     assert_eq!(top.list.map(|list| (list.start, list.count)), Some((0, 6)));
-    assert_eq!(top.lines[7], "    12 more · ↑↓ to move, or keep typing");
-    let down = dock(&DockState { menu: 9, ..typed(&line) });
-    assert_eq!(down.list.map(|list| (list.start, list.count)), Some((4, 6)));
+    assert_eq!(top.lines[7], "    14 more · ↑↓ to move, or keep typing");
+    let down = dock(&DockState { menu: 11, ..typed(&line) });
+    assert_eq!(down.list.map(|list| (list.start, list.count)), Some((6, 6)));
     assert!(down.lines[6].starts_with("  ▸ /config"));
 }
 
@@ -190,4 +190,32 @@ fn a_change_s_approval_shows_the_numbered_lines_and_a_plan_s_only_the_question()
     let made = dock(&DockState { asking: Some(&plan), ..BASE });
     assert!(!made.lines.iter().any(|row| row.contains("Steps") || row.starts_with('╌')));
     assert_eq!(&made.lines[made.answers[0]..made.answers[0] + 3], [" ▸ 1. Yes, in auto mode", "   2. Yes, in edits mode", "   3. No, keep planning"]);
+}
+
+#[test]
+fn a_tool_s_approval_shows_what_the_tool_is_given_and_leaves_out_an_empty_preview() {
+    let meta = json!({ "tool_name": "roll", "tool_description": "Roll the die.", "tool_params": { "sides": 6 }, "persist": ["session"] });
+    let card = tool_card(&json!({ "serverName": "dice", "_meta": meta }));
+    let made = dock(&DockState { asking: Some(&card), ..BASE });
+    let dashes = "╌".repeat(60);
+    let expected = [
+        "",
+        &format!("── approve {}", "─".repeat(49)),
+        " Use tool",
+        " Roll the die.",
+        &dashes,
+        "  sides: 6",
+        &dashes,
+        " Let dice run roll?",
+        " ▸ 1. Yes",
+        "   2. Yes, and don't ask again for this tool in this",
+        "      session",
+        "   3. No",
+        "",
+        " ↑↓ choose · enter confirm · 1-9 pick · esc says no",
+    ];
+    assert_eq!(made.lines, expected);
+    let bare = tool_card(&json!({ "serverName": "dice", "_meta": { "tool_name": "roll", "tool_params": {} } }));
+    let made = dock(&DockState { asking: Some(&bare), ..BASE });
+    assert_eq!(&made.lines[2..4], [" Use tool", " Let dice run roll?"]);
 }

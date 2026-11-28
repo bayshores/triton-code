@@ -44,6 +44,7 @@ impl Session {
                 self.release(link);
             }
             (Sent::Skills, Ok(result)) => self.skills = skills_from(&result),
+            (Sent::Extend(step), outcome) => self.extended(link, step, outcome),
             (Sent::Other(_), Ok(_)) => {}
             (Sent::Skills, Err(_)) => {}
             (Sent::Open { resumed: true }, Err(reason)) => {
@@ -120,6 +121,7 @@ impl Session {
                 self.plan_fresh = true;
             }
             "turn/completed" => self.turn_ended(link),
+            "mcpServer/startupStatus/updated" if params["status"] == "failed" => self.server_failed(params),
             _ => {}
         }
     }

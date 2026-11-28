@@ -19,6 +19,7 @@ fn modes_are_named_by_their_word_or_a_short_form() {
 #[test]
 fn only_listed_commands_are_commands() {
     assert!(is_command("/status") && is_command("/export notes.txt"));
+    assert!(is_command("/mcp add docs node server.js") && is_command("/plugins"));
     assert!(!is_command("/usr/bin/env") && !is_command("status"));
     assert!(command_list().iter().any(|item| item.name == "/compact" && item.about.starts_with("Summarize")));
 }
@@ -28,6 +29,7 @@ fn help_lists_each_command_with_its_hint_then_the_keys() {
     let help = help_text();
     assert!(help.starts_with("/help            show the commands and the keys\n/model [name]    show or switch the model\n"));
     assert!(help.contains("\n!<command>       run a shell command here"));
+    assert!(help.contains("\n/mcp             list, add or remove MCP servers: more tools for the agent\n/plugins         list, install or remove plugins"));
     assert!(help.ends_with("drag             select text and copy it (full screen)"));
 }
 

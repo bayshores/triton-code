@@ -17,7 +17,7 @@ pub enum Answer {
     Once,
     /// Allow it, and every action like it until the session ends.
     Session,
-    /// Allow it, and never ask again for commands that start the same way.
+    /// Allow it, and never ask again for actions like it: commands that start the same way, or the same tool.
     Always,
     /// Carry out the plan, in this mode.
     Start(Mode),
@@ -38,6 +38,8 @@ pub enum CardKind {
     Plan,
     /// A question from the agent.
     Question,
+    /// A tool of an MCP server.
+    Tool,
 }
 
 /// An approval dialog.
@@ -138,6 +140,46 @@ pub fn change_card(files: &[FileChange], params: &Value, cwd: Option<&str>, home
     made.options = ["Yes", "Yes, and don't ask again for file changes in this session", "No"].map(String::from).to_vec();
     made.answers = vec![Answer::Once, Answer::Session, Answer::No];
     made
+}
+
+/// The dialog for a tool of an MCP server the engine asks about. `params` is the request as it came.
+pub fn tool_card(params: &Value) -> Card {
+    let meta = &params["_meta"];
+    let (server, tool) = (text(params, "serverName"), text(meta, "tool_name"));
+    let mut made = card(CardKind::Tool, "Use tool", &format!("Let {server} run {tool}?"));
+    made.summary = format!("Tool {server}.{tool}");
+    made.note = clip_end(text(meta, "tool_description"), 200);
+    made.subject = tool.to_string();
+    made.body = capped(tool_input(&meta["tool_params"]));
+    let kept = |word: &str| meta["persist"].as_array().is_some_and(|kinds| kinds.iter().any(|kind| kind == word));
+    let offers = [
+        (true, "Yes", Answer::Once),
+        (kept("session"), "Yes, and don't ask again for this tool in this session", Answer::Session),
+        (kept("always"), "Yes, and never ask again for this tool", Answer::Always),
+        (true, "No", Answer::No),
+    ];
+    for (_, option, answer) in offers.into_iter().filter(|offer| offer.0) {
+        made.options.push(option.to_string());
+        made.answers.push(answer);
+    }
+    made
+}
+
+/// What a tool is given, as "name: value" rows; nothing when it is given nothing.
+fn tool_input(input: &Value) -> Vec<String> {
+    let shown = |(name, value): (&String, &Value)| format!("{name}: {}", value.as_str().map_or_else(|| value.to_string(), str::to_string));
+    let rows: Vec<String> = input.as_object().into_iter().flatten().map(shown).collect();
+    rows.iter().flat_map(|row| row.lines()).map(str::to_string).collect()
+}
+
+/// What the engine is sent for an answer about a tool of an MCP server.
+pub fn tool_reply(answer: Answer) -> Value {
+    match answer {
+        Answer::Once => json!({ "action": "accept", "content": {} }),
+        Answer::Session => json!({ "action": "accept", "content": {}, "_meta": { "persist": "session" } }),
+        Answer::Always => json!({ "action": "accept", "content": {}, "_meta": { "persist": "always" } }),
+        Answer::Start(_) | Answer::Pick | Answer::No => json!({ "action": "decline" }),
+    }
 }
 
 /// The dialog for a plan the agent wrote in plan mode.

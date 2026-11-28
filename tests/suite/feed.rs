@@ -140,3 +140,23 @@ fn the_shell_the_engine_wraps_a_command_in_is_not_shown() {
     assert_eq!(unwrap_command("bash -lc 'echo '\"'\"'x'\"'\"''"), "echo 'x'");
     assert_eq!(unwrap_command("git status -c x"), "git status -c x");
 }
+
+#[test]
+fn a_tool_of_an_mcp_server_shows_what_it_answered_and_a_refused_one_is_marked() {
+    let (log, _) = play("tool", Collapse::Looks);
+    let ran = steps(&log)[0];
+    assert_eq!(ran.act, Act::Tool { name: "dice.roll".to_string() });
+    assert_eq!(ran.outcome.as_ref().map(|outcome| (outcome.text.as_str(), outcome.failed)), Some(("The die shows 4.", false)));
+    let (log, _) = play("toolrefused", Collapse::Looks);
+    let refused = steps(&log)[0];
+    assert_eq!(refused.act, Act::Tool { name: "dice.roll {\"sides\":6}".to_string() });
+    assert!(refused.denied && refused.outcome.is_none());
+}
+
+#[test]
+fn a_tool_that_fails_shows_the_reason() {
+    let mut log = Transcript::new(Collapse::Looks);
+    let item = json!({ "type": "mcpToolCall", "id": "t1", "server": "docs", "tool": "find", "status": "failed", "arguments": {}, "result": null, "error": { "message": "timed out" } });
+    feed("item/completed", &json!({ "item": item }), &mut log, &mut FeedState::default());
+    assert_eq!(steps(&log)[0].outcome.as_ref().map(|outcome| (outcome.text.as_str(), outcome.failed)), Some(("timed out", true)));
+}

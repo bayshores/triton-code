@@ -76,6 +76,16 @@ pub fn reply_line(id: &Value, result: Value) -> String {
     json!({ "id": id, "result": result }).to_string()
 }
 
+/// What refuses a question of the engine that is not put to the user. Each kind
+/// of question wants its own answer.
+pub fn refusal(method: &str) -> Value {
+    match method {
+        "mcpServer/elicitation/request" => json!({ "action": "decline" }),
+        _ if method.ends_with("requestUserInput") => json!({ "answers": {} }),
+        _ => json!({ "decision": "decline" }),
+    }
+}
+
 /// The line for a notice without details.
 pub fn notice_line(method: &str) -> String {
     json!({ "method": method }).to_string()

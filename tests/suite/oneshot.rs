@@ -71,8 +71,11 @@ fn an_approval_is_refused_and_the_run_says_so_at_the_end() {
     let ask = Incoming::Ask { id: json!(0), method: "item/commandExecution/requestApproval".to_string(), params: json!({}) };
     shot.handle(&mut link, ask, &CTX, &mut out);
     assert_eq!(link.replies, [(json!(0), json!({ "decision": "decline" }))]);
+    let tool = Incoming::Ask { id: json!(1), method: "mcpServer/elicitation/request".to_string(), params: json!({}) };
+    shot.handle(&mut link, tool, &CTX, &mut out);
+    assert_eq!(link.replies[1], (json!(1), json!({ "action": "decline" })));
     shot.handle(&mut link, notice("turn/completed", json!({ "turn": { "status": "completed" } })), &CTX, &mut out);
-    assert!(String::from_utf8(out).unwrap().contains("1 action needed approval and got none"));
+    assert!(String::from_utf8(out).unwrap().contains("2 actions needed approval and got none"));
 }
 
 #[test]

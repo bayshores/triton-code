@@ -4,6 +4,7 @@
 
 mod asks;
 mod events;
+mod extend;
 mod slash;
 
 use std::collections::{HashMap, VecDeque};
@@ -46,7 +47,7 @@ pub struct Skill {
 }
 
 /// A request Triton sent and what its answer is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Sent {
     /// A conversation is being opened; `resumed` when it is an earlier one.
     Open { resumed: bool },
@@ -56,6 +57,8 @@ pub(crate) enum Sent {
     Threads,
     /// The skills are listed.
     Skills,
+    /// A step of `/mcp` or `/plugins`.
+    Extend(extend::Step),
     /// Anything else; the words name it when it fails.
     Other(&'static str),
 }
@@ -113,6 +116,7 @@ pub struct Session {
     pub(crate) plan: String,
     pub(crate) plan_fresh: bool,
     pub(crate) stopping: bool,
+    pub(crate) failed_servers: Vec<String>,
 }
 
 /// The command in a shell line ("" for a bare "!"), or `None` when the line is not one.
@@ -149,6 +153,7 @@ impl Session {
             plan: String::new(),
             plan_fresh: false,
             stopping: false,
+            failed_servers: Vec::new(),
         }
     }
 
@@ -192,6 +197,7 @@ impl Session {
             Some("") => {}
             Some(_) if self.must_wait() => self.waiting.push_back(line.to_string()),
             Some(command) => self.shell_line(link, text, command),
+            None if self.holds(text) => self.waiting.push_back(line.to_string()),
             None if text.starts_with('/') => self.slash(link, text),
             None if self.must_wait() => self.waiting.push_back(line.to_string()),
             None => self.send(link, text, text),
@@ -199,9 +205,15 @@ impl Session {
     }
 
     /// True while a line for the engine cannot be sent: a turn runs, no
-    /// conversation is open yet, or the list of conversations is on its way.
+    /// conversation is open yet, or the list of conversations, or an answer
+    /// to `/mcp` or `/plugins`, is on its way.
     pub fn must_wait(&self) -> bool {
-        self.busy || self.thread.is_none() || self.sent.values().any(|sent| *sent == Sent::Threads)
+        self.busy || self.thread.is_none() || self.extending() || self.sent.values().any(|sent| *sent == Sent::Threads)
+    }
+
+    /// True while a step of `/mcp` or `/plugins` waits for the engine's answer.
+    pub(crate) fn extending(&self) -> bool {
+        self.sent.values().any(|sent| matches!(sent, Sent::Extend(_)))
     }
 
     /// The typed lines that wait for the turn in progress to end, oldest first.

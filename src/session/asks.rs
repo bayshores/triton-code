@@ -4,8 +4,8 @@
 use serde_json::{Value, json};
 
 use super::Session;
-use crate::approval::{Answer, Card, change_card, command_card, decision_reply, plan_card, question_card, question_reply};
-use crate::protocol::Link;
+use crate::approval::{Answer, Card, change_card, command_card, decision_reply, plan_card, question_card, question_reply, tool_card, tool_reply};
+use crate::protocol::{Link, refusal};
 use crate::transcript::{Act, FileChange, Item, PlanState, Quiet, Step};
 
 /// What is answered, and how the answer goes back.
@@ -15,6 +15,8 @@ enum Wanted {
     Decision { id: Value, item: String },
     /// Questions from the agent, asked one after the other; `picked` holds the answers so far.
     Questions { id: Value, questions: Vec<Value>, picked: Vec<(String, String)> },
+    /// A decision about a tool of an MCP server, answered to the engine's request; `item` is its step.
+    Tool { id: Value, item: String },
     /// Whether to carry out the plan; nothing waits for it in the engine.
     Plan,
 }
@@ -39,7 +41,7 @@ impl Session {
 
     /// The engine asks something and waits.
     pub(crate) fn asked(&mut self, link: &mut dyn Link, id: Value, method: &str, params: &Value) {
-        let item = text(params, "itemId").to_string();
+        let mut item = text(params, "itemId").to_string();
         let ask = match method {
             "item/commandExecution/requestApproval" => Ask { card: command_card(params), wanted: Wanted::Decision { id, item: item.clone() } },
             "item/fileChange/requestApproval" => {
@@ -50,6 +52,10 @@ impl Session {
                 Some(ask) => ask,
                 None => return link.reply(&id, json!({ "answers": {} })),
             },
+            "mcpServer/elicitation/request" if params["_meta"]["codex_approval_kind"] == "mcp_tool_call" => {
+                item = self.tool_step(&format!("{}.{}", text(params, "serverName"), text(&params["_meta"], "tool_name")));
+                Ask { card: tool_card(params), wanted: Wanted::Tool { id, item: item.clone() } }
+            }
             _ => return self.cannot_show(link, &id, method),
         };
         self.log.asking(&item, true);
@@ -58,7 +64,7 @@ impl Session {
 
     /// A request Triton has no dialog for is refused, and said so.
     fn cannot_show(&mut self, link: &mut dyn Link, id: &Value, method: &str) {
-        link.reply(id, json!({ "decision": "decline" }));
+        link.reply(id, refusal(method));
         self.note(&format!("The engine asked for something Triton Code cannot show yet ({method}); it was refused."));
     }
 
@@ -106,6 +112,7 @@ impl Session {
         match ask.wanted {
             Wanted::Decision { ref id, ref item } => self.decide(link, id, item, &ask.card, answer),
             Wanted::Questions { id, questions, picked } => self.pick(link, id, questions, picked, (&ask.card, answer, choice)),
+            Wanted::Tool { ref id, ref item } => self.decide_tool(link, id, item, answer),
             Wanted::Plan => self.start_plan(link, answer),
         }
     }
@@ -116,6 +123,24 @@ impl Session {
             self.log.deny(item);
         }
         link.reply(id, decision_reply(card, answer).unwrap_or_else(|| json!({ "decision": "cancel" })));
+    }
+
+    fn decide_tool(&mut self, link: &mut dyn Link, id: &Value, item: &str, answer: Answer) {
+        self.log.asking(item, false);
+        if answer == Answer::No {
+            self.log.deny(item);
+        }
+        link.reply(id, tool_reply(answer));
+    }
+
+    /// The id of the newest step that is this tool ("server.tool") and has no result yet; "" when there is none.
+    fn tool_step(&self, tool: &str) -> String {
+        let running = |step: &Step| step.outcome.is_none() && matches!(&step.act, Act::Tool { name } if name.split(' ').next() == Some(tool));
+        let found = |item: &Item| match item {
+            Item::Step(step) if running(step) => Some(step.id.clone()),
+            _ => None,
+        };
+        self.log.entries.iter().rev().find_map(|entry| found(&entry.item)).unwrap_or_default()
     }
 
     /// One question answered: ask the next, or send all the answers. Leaving a

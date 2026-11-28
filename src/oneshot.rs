@@ -3,12 +3,12 @@
 
 use std::io::Write;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::args::Mode;
 use crate::feed::{FeedState, feed};
 use crate::printer::Printer;
-use crate::protocol::{Incoming, Link, thread_start, turn_start};
+use crate::protocol::{Incoming, Link, refusal, thread_start, turn_start};
 use crate::rows::Ctx;
 use crate::transcript::{Collapse, Transcript};
 
@@ -67,8 +67,7 @@ impl OneShot {
 
     fn refuse(&mut self, link: &mut dyn Link, id: &Value, method: &str) {
         self.refused += 1;
-        let answer = if method.ends_with("requestUserInput") { json!({ "answers": {} }) } else { json!({ "decision": "decline" }) };
-        link.reply(id, answer);
+        link.reply(id, refusal(method));
     }
 
     fn notice(&mut self, method: &str, params: &Value, ctx: &Ctx, out: &mut dyn Write) -> Step {

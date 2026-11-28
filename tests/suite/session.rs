@@ -15,32 +15,32 @@ use crate::{FakeLink, recorded, temp_dir};
 
 const CTX: Ctx = Ctx { theme: PLAIN, width: 90, cwd: Some("/work"), home: "/home/x", verbose: false, now: 0, utc_offset: 0 };
 
-fn setup(name: &str, mode: Mode, live: bool) -> Setup {
+pub(crate) fn setup(name: &str, mode: Mode, live: bool) -> Setup {
     let config = Config { home: temp_dir(name), base_url: "https://gateway.test".to_string(), model: "api-glm-5.3".to_string(), mode };
     Setup { config, cwd: "/work".to_string(), home: "/home/x".to_string(), utc_offset: 0, words: own_words(), live, collapse: Collapse::Looks }
 }
 
 /// A session whose conversation "t1" is open: request 1 listed the skills, request 2 opened it.
-fn open(name: &str, mode: Mode) -> (Session, FakeLink) {
+pub(crate) fn open(name: &str, mode: Mode) -> (Session, FakeLink) {
     let (mut session, mut link) = (Session::new(setup(name, mode, true)), FakeLink::default());
     session.open(&mut link, "0.1.0", None, false);
     answer(&mut session, &mut link, 2, json!({ "thread": { "id": "t1" } }));
     (session, link)
 }
 
-fn answer(session: &mut Session, link: &mut FakeLink, id: u64, result: Value) {
+pub(crate) fn answer(session: &mut Session, link: &mut FakeLink, id: u64, result: Value) {
     session.incoming(link, Incoming::Answer { id, outcome: Ok(result) });
 }
 
-fn notice(session: &mut Session, link: &mut FakeLink, method: &str, params: Value) {
+pub(crate) fn notice(session: &mut Session, link: &mut FakeLink, method: &str, params: Value) {
     session.incoming(link, Incoming::Notice { method: method.to_string(), params });
 }
 
 /// Play a recording into the session up to and including the first line named `until`.
 /// What the engine asked arrives as a request with id 7.
-fn play(session: &mut Session, link: &mut FakeLink, name: &str, until: &str) {
+pub(crate) fn play(session: &mut Session, link: &mut FakeLink, name: &str, until: &str) {
     for (method, params) in recorded(name) {
-        let asks = method.ends_with("requestApproval") || method.ends_with("requestUserInput");
+        let asks = method.ends_with("requestApproval") || method.ends_with("requestUserInput") || method.ends_with("elicitation/request");
         let incoming = if asks { Incoming::Ask { id: json!(7), method: method.clone(), params } } else { Incoming::Notice { method: method.clone(), params } };
         session.incoming(link, incoming);
         if method == until {
@@ -49,7 +49,7 @@ fn play(session: &mut Session, link: &mut FakeLink, name: &str, until: &str) {
     }
 }
 
-fn methods(link: &FakeLink) -> Vec<&str> {
+pub(crate) fn methods(link: &FakeLink) -> Vec<&str> {
     link.requests.iter().map(|(method, _)| method.as_str()).collect()
 }
 
@@ -57,7 +57,7 @@ fn rows(session: &Session) -> Vec<String> {
     layout_rows(&session.log.entries, &CTX)
 }
 
-fn said(session: &Session) -> String {
+pub(crate) fn said(session: &Session) -> String {
     rows(session).join("\n")
 }
 

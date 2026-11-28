@@ -139,11 +139,27 @@ fn finish_step(item: &Value, log: &mut Transcript) {
         log.call(step);
     }
     let status = text(item, "status");
-    if status == "declined" {
+    if status == "declined" || TOOL_REFUSED.contains(&text(&item["error"], "message")) {
         return log.deny(&id);
     }
     let failed = status == "failed" || item["exitCode"].as_i64().is_some_and(|code| code != 0);
-    log.result(&id, Outcome { text: text(item, "aggregatedOutput").to_string(), failed });
+    let said = if item["type"] == "mcpToolCall" { tool_text(item) } else { text(item, "aggregatedOutput").to_string() };
+    log.result(&id, Outcome { text: said, failed });
+}
+
+/// What the engine reports for a tool of an MCP server the user said no to.
+const TOOL_REFUSED: [&str; 2] = ["user rejected MCP tool call", "user cancelled MCP tool call"];
+
+/// What a tool of an MCP server answered: its text, or why it failed.
+fn tool_text(item: &Value) -> String {
+    let parts: Vec<&str> = item["result"]["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect();
+    if parts.is_empty() { text(&item["error"], "message").to_string() } else { parts.join("\n") }
+}
+
+/// A tool of an MCP server as "server.tool", with what it is given when that is something.
+fn tool_name(item: &Value) -> String {
+    let given = item["arguments"].as_object().filter(|given| !given.is_empty()).map(|_| format!(" {}", item["arguments"]));
+    format!("{}.{}{}", text(item, "server"), text(item, "tool"), given.unwrap_or_default())
 }
 
 /// The step an item stands for; `None` for items that are not steps, and for a
@@ -153,7 +169,7 @@ fn step_of(item: &Value) -> Option<Step> {
     match text(item, "type") {
         "commandExecution" if item["source"] != "userShell" => Some(command_step(id, item)),
         "fileChange" => Some(Step::new(id, Act::Change(changes(item)), "")),
-        "mcpToolCall" => Some(Step::new(id, Act::Tool { name: format!("{}.{}", text(item, "server"), text(item, "tool")) }, "")),
+        "mcpToolCall" => Some(Step::new(id, Act::Tool { name: tool_name(item) }, "")),
         "webSearch" => Some(Step::new(id, Act::Web { query: text(item, "query").to_string() }, "")),
         _ => None,
     }

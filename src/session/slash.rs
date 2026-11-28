@@ -32,6 +32,8 @@ impl Session {
             "model" => self.model_command(&command.arg),
             "plan" => self.plan_command(),
             "skills" => self.skills_command(),
+            "mcp" => self.mcp_command(link, &command.arg),
+            "plugins" | "plugin" => self.plugins_command(link, &command.arg),
             "copy" => self.copy_command(),
             "export" => self.export_command(&command.arg),
             "tui" => self.tui_command(&command.arg),

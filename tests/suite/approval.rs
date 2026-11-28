@@ -1,7 +1,7 @@
 //! Approval dialogs, built from requests the engine really sent.
 
 use serde_json::{Value, json};
-use triton_code::approval::{Answer, CardKind, change_card, command_card, decision_reply, plan_card, question_card, question_reply};
+use triton_code::approval::{Answer, CardKind, change_card, command_card, decision_reply, plan_card, question_card, question_reply, tool_card, tool_reply};
 use triton_code::args::Mode;
 use triton_code::transcript::{ChangeKind, FileChange};
 
@@ -95,4 +95,27 @@ fn a_plan_offers_to_start_in_auto_or_edits_mode_or_to_keep_planning() {
     assert_eq!(card.body, ["# Plan", "", "1. Write it"]);
     assert_eq!(card.answers, [Answer::Start(Mode::Auto), Answer::Start(Mode::Edits), Answer::No]);
     assert_eq!(plan_card(" ").body, ["(the plan is empty)"]);
+}
+
+#[test]
+fn a_tool_of_an_mcp_server_shows_what_it_is_given_and_offers_what_the_engine_can_remember() {
+    let card = tool_card(&request("toolrefused", "mcpServer/elicitation/request"));
+    assert_eq!((card.kind, card.title.as_str(), card.question.as_str(), card.subject.as_str()), (CardKind::Tool, "Use tool", "Let dice run roll?", "roll"));
+    assert_eq!((card.summary.as_str(), card.note.as_str()), ("Tool dice.roll", "Roll the test die and return the number it shows."));
+    assert_eq!(card.body, ["sides: 6"]);
+    assert_eq!(card.options, ["Yes", "Yes, and don't ask again for this tool in this session", "Yes, and never ask again for this tool", "No"]);
+    assert_eq!(card.answers, [Answer::Once, Answer::Session, Answer::Always, Answer::No]);
+    let bare = tool_card(&json!({ "serverName": "docs", "_meta": { "tool_name": "find", "tool_params": { "query": "a\nb", "deep": true } } }));
+    assert_eq!(
+        (bare.options.clone(), bare.body.clone()),
+        (vec!["Yes".to_string(), "No".to_string()], vec!["deep: true".to_string(), "query: a".to_string(), "b".to_string()])
+    );
+}
+
+#[test]
+fn a_tool_s_answer_is_sent_as_an_action_with_what_to_remember() {
+    assert_eq!(tool_reply(Answer::Once), json!({ "action": "accept", "content": {} }));
+    assert_eq!(tool_reply(Answer::Session), json!({ "action": "accept", "content": {}, "_meta": { "persist": "session" } }));
+    assert_eq!(tool_reply(Answer::Always), json!({ "action": "accept", "content": {}, "_meta": { "persist": "always" } }));
+    assert_eq!(tool_reply(Answer::No), json!({ "action": "decline" }));
 }
