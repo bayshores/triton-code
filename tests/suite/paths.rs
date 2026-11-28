@@ -6,6 +6,7 @@ use triton_code::paths::{clip_end, clip_folder, clip_start, display_path, plain_
 fn a_path_inside_the_working_folder_is_shown_relative_to_it() {
     assert_eq!(display_path("/work/src/a.ts", Some("/work"), "/home/x"), "src/a.ts");
     assert_eq!(display_path("/work", Some("/work"), "/home/x"), ".");
+    assert_eq!(display_path("src/a.ts", Some("/work"), "/home/x"), "src/a.ts", "a relative path stays as it is");
 }
 
 #[test]

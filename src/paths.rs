@@ -6,7 +6,8 @@ use crate::look::CUT;
 
 /// Relative to the working folder when inside it, else with ~ for the home folder.
 pub fn display_path(path: &str, cwd: Option<&str>, home: &str) -> String {
-    if !Path::new(path).is_absolute() {
+    // "Has a root" and not "is absolute": on Windows `/work/a` has a root but no drive, and still counts.
+    if !Path::new(path).has_root() {
         return path.to_string();
     }
     if let Some(inside) = cwd.and_then(|cwd| Path::new(path).strip_prefix(cwd).ok()) {
