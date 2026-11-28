@@ -1,0 +1,66 @@
+//! The lines to and from the engine.
+
+use serde_json::json;
+use triton_code::args::Mode;
+use triton_code::protocol::{Incoming, parse_incoming, reply_line, request_line, thread_start, turn_start};
+
+#[test]
+fn a_line_with_a_method_and_an_id_is_the_engine_asking() {
+    let line = r#"{"id":0,"method":"item/commandExecution/requestApproval","params":{"command":"ls"}}"#;
+    let asked = Incoming::Ask { id: json!(0), method: "item/commandExecution/requestApproval".to_string(), params: json!({ "command": "ls" }) };
+    assert_eq!(parse_incoming(line), Some(asked));
+}
+
+#[test]
+fn a_line_with_only_a_method_is_a_notice() {
+    let notice = Incoming::Notice { method: "turn/started".to_string(), params: json!({ "threadId": "t" }) };
+    assert_eq!(parse_incoming(r#"{"method":"turn/started","params":{"threadId":"t"}}"#), Some(notice));
+}
+
+#[test]
+fn a_line_with_only_an_id_is_an_answer_with_a_result_or_an_error_text() {
+    let good = Incoming::Answer { id: 3, outcome: Ok(json!({ "thread": { "id": "t" } })) };
+    assert_eq!(parse_incoming(r#"{"id":3,"result":{"thread":{"id":"t"}}}"#), Some(good));
+    let bad = Incoming::Answer { id: 4, outcome: Err("no such thread".to_string()) };
+    assert_eq!(parse_incoming(r#"{"id":4,"error":{"code":-32600,"message":"no such thread"}}"#), Some(bad));
+}
+
+#[test]
+fn a_line_that_is_not_a_message_is_skipped() {
+    assert_eq!(parse_incoming("not json"), None);
+    assert_eq!(parse_incoming("{}"), None);
+}
+
+#[test]
+fn requests_and_replies_are_single_lines_of_json() {
+    let request: serde_json::Value = serde_json::from_str(&request_line(2, "turn/interrupt", json!({ "threadId": "t" }))).unwrap();
+    assert_eq!(request, json!({ "id": 2, "method": "turn/interrupt", "params": { "threadId": "t" } }));
+    let reply: serde_json::Value = serde_json::from_str(&reply_line(&json!(0), json!({ "decision": "accept" }))).unwrap();
+    assert_eq!(reply, json!({ "id": 0, "result": { "decision": "accept" } }));
+    assert!(!request_line(2, "x", json!({ "text": "a\nb" })).contains('\n'));
+}
+
+#[test]
+fn a_conversation_starts_with_the_modes_sandbox_and_triton_s_instructions() {
+    let supervised = thread_start("/work", Mode::Supervised, "be brief");
+    assert_eq!(supervised["sandbox"], "read-only");
+    assert_eq!(supervised["approvalPolicy"], "on-request");
+    assert_eq!(supervised["approvalsReviewer"], "user");
+    assert_eq!(supervised["developerInstructions"], "be brief");
+    assert_eq!(thread_start("/work", Mode::Auto, "")["approvalsReviewer"], "auto_review");
+    let full = thread_start("/work", Mode::Full, "");
+    assert_eq!((full["sandbox"].as_str(), full["approvalPolicy"].as_str()), (Some("danger-full-access"), Some("never")));
+}
+
+#[test]
+fn every_turn_carries_the_mode_so_a_switch_takes_effect() {
+    let edits = turn_start("t1", "hello", Mode::Edits, "api-glm-5.3");
+    assert_eq!(edits["threadId"], "t1");
+    assert_eq!(edits["input"][0], json!({ "type": "text", "text": "hello", "text_elements": [] }));
+    assert_eq!(edits["sandboxPolicy"]["type"], "workspaceWrite");
+    assert_eq!(edits["collaborationMode"]["mode"], "default");
+    let plan = turn_start("t1", "hello", Mode::Plan, "api-glm-5.3");
+    assert_eq!(plan["sandboxPolicy"], json!({ "type": "readOnly", "networkAccess": false }));
+    assert_eq!(plan["collaborationMode"]["mode"], "plan");
+    assert_eq!(plan["collaborationMode"]["settings"]["model"], "api-glm-5.3");
+}

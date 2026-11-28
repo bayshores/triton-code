@@ -1,0 +1,47 @@
+//! Flag parsing and usage errors.
+
+use triton_code::args::{Mode, parse_args, usage_text};
+use triton_code::fault::Fault;
+
+#[test]
+fn parses_every_supported_flag() {
+    let flags = parse_args(&["-C", "/tmp/x", "--mode", "edits", "--model", "big", "-p", "hi"]).unwrap();
+    assert_eq!(flags.cwd.as_deref(), Some("/tmp/x"));
+    assert_eq!(flags.mode, Some(Mode::Edits));
+    assert_eq!(flags.model.as_deref(), Some("big"));
+    assert_eq!(flags.print.as_deref(), Some("hi"));
+}
+
+#[test]
+fn plan_is_a_mode() {
+    assert_eq!(parse_args(&["--mode", "plan"]).unwrap().mode, Some(Mode::Plan));
+}
+
+#[test]
+fn rejects_an_unknown_mode_and_names_the_real_ones() {
+    let Err(Fault::Usage(text)) = parse_args(&["--mode", "yolo"]) else { panic!("expected a usage fault") };
+    assert_eq!(text, "Unknown mode: yolo (use supervised, edits, auto, full, plan)");
+}
+
+#[test]
+fn rejects_an_unknown_flag_and_a_flag_without_its_value() {
+    assert_eq!(parse_args(&["--frobnicate"]), Err(Fault::Usage("Unknown flag: --frobnicate".to_string())));
+    assert_eq!(parse_args(&["--model"]), Err(Fault::Usage("--model needs a value".to_string())));
+}
+
+#[test]
+fn parses_resume_and_continue() {
+    let flags = parse_args(&["--resume", "abc", "-c"]).unwrap();
+    assert_eq!(flags.resume.as_deref(), Some("abc"));
+    assert!(flags.continue_last);
+}
+
+#[test]
+fn plain_is_a_flag_without_a_value() {
+    assert!(parse_args(&["--plain"]).unwrap().plain);
+}
+
+#[test]
+fn the_help_lists_every_mode() {
+    assert!(usage_text().contains("supervised | edits | auto | full | plan"));
+}

@@ -1,0 +1,111 @@
+//! Runs the Codex engine as a child program and passes lines to and from it.
+
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::thread;
+
+use serde_json::Value;
+
+use crate::config::{Config, KEY_NAME};
+use crate::env::Env;
+use crate::fault::Fault;
+use crate::protocol::{Incoming, Link, initialize_params, notice_line, parse_incoming, reply_line, request_line};
+
+/// The name Triton's gateway entry has in the engine's settings.
+pub const PROVIDER: &str = "tritonai";
+
+const MISSING: &str = "Triton Code needs the Codex engine. Install it with: npm install -g @openai/codex";
+
+/// The folder the engine keeps its own files in, inside Triton's home, so the
+/// user's own Codex setup is never read or changed.
+pub fn engine_home(config: &Config) -> PathBuf {
+    config.home.join("codex")
+}
+
+/// The arguments that start the engine pointed at the gateway. Nothing is
+/// written to a settings file, and the key is named, not passed.
+pub fn launch_args(config: &Config) -> Vec<String> {
+    let quoted = |text: &str| Value::from(text).to_string();
+    let address = quoted(&format!("{}/v1", config.base_url));
+    let entry = format!(
+        "model_providers.{PROVIDER}={{name=\"TritonAI\", base_url={address}, env_key=\"{KEY_NAME}\", wire_api=\"responses\"}}"
+    );
+    let settings = [format!("model_provider=\"{PROVIDER}\""), format!("model={}", quoted(&config.model)), entry];
+    let mut args = vec!["app-server".to_string()];
+    for setting in settings {
+        args.extend(["-c".to_string(), setting]);
+    }
+    args
+}
+
+/// The running engine.
+pub struct Engine {
+    child: Child,
+    input: ChildStdin,
+    next_id: u64,
+}
+
+impl Engine {
+    /// Start the engine and greet it. Every line it writes goes to `sink`, from
+    /// another thread; `Incoming::Closed` is the last one.
+    pub fn start(config: &Config, env: &Env, sink: impl Fn(Incoming) + Send + 'static) -> Result<Engine, Fault> {
+        let home = engine_home(config);
+        let failed = |error: std::io::Error| Fault::Config(format!("Cannot start the engine: {error}"));
+        fs::create_dir_all(&home).map_err(failed)?;
+        let log = File::create(config.home.join("engine.log")).map_err(failed)?;
+        let mut child = Command::new(env.filled("TRITON_CODEX_BIN").unwrap_or("codex"))
+            .args(launch_args(config))
+            .env("CODEX_HOME", &home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(log)
+            .spawn()
+            .map_err(|error| if error.kind() == ErrorKind::NotFound { Fault::Config(MISSING.to_string()) } else { failed(error) })?;
+        let (input, output) = (child.stdin.take(), child.stdout.take());
+        let (Some(input), Some(output)) = (input, output) else {
+            return Err(Fault::Config("Cannot start the engine: no pipe to it".to_string()));
+        };
+        thread::spawn(move || pump(BufReader::new(output), sink));
+        let mut engine = Engine { child, input, next_id: 1 };
+        engine.request("initialize", initialize_params(env!("CARGO_PKG_VERSION")));
+        engine.write(&notice_line("initialized"));
+        Ok(engine)
+    }
+
+    fn write(&mut self, line: &str) {
+        // A failed write means the engine is gone; the reader reports `Closed`.
+        let _ = writeln!(self.input, "{line}").and_then(|()| self.input.flush());
+    }
+}
+
+/// Pass each line the engine writes to `sink`, then say it closed.
+fn pump(output: impl BufRead, sink: impl Fn(Incoming)) {
+    for line in output.lines().map_while(Result::ok) {
+        if let Some(incoming) = parse_incoming(&line) {
+            sink(incoming);
+        }
+    }
+    sink(Incoming::Closed);
+}
+
+impl Link for Engine {
+    fn request(&mut self, method: &str, params: Value) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.write(&request_line(id, method, params));
+        id
+    }
+
+    fn reply(&mut self, id: &Value, result: Value) {
+        self.write(&reply_line(id, result));
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}

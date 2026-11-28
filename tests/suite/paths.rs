@@ -4,16 +4,16 @@ use triton_code::paths::{clip_end, clip_folder, clip_start, display_path};
 
 #[test]
 fn a_path_inside_the_working_folder_is_shown_relative_to_it() {
-    assert_eq!(display_path("/work/src/a.ts", Some("/work"), "/Users/x"), "src/a.ts");
-    assert_eq!(display_path("/work", Some("/work"), "/Users/x"), ".");
+    assert_eq!(display_path("/work/src/a.ts", Some("/work"), "/home/x"), "src/a.ts");
+    assert_eq!(display_path("/work", Some("/work"), "/home/x"), ".");
 }
 
 #[test]
 fn a_path_outside_the_working_folder_keeps_its_full_form_with_a_tilde_for_home() {
-    assert_eq!(display_path("/Users/x/notes/a.md", Some("/work"), "/Users/x"), "~/notes/a.md");
-    assert_eq!(display_path("/etc/hosts", Some("/work"), "/Users/x"), "/etc/hosts");
-    assert_eq!(display_path("/workshop/a.ts", Some("/work"), "/Users/x"), "/workshop/a.ts");
-    assert_eq!(display_path("/Users/x", None, "/Users/x"), "~");
+    assert_eq!(display_path("/home/x/notes/a.md", Some("/work"), "/home/x"), "~/notes/a.md");
+    assert_eq!(display_path("/etc/hosts", Some("/work"), "/home/x"), "/etc/hosts");
+    assert_eq!(display_path("/workshop/a.ts", Some("/work"), "/home/x"), "/workshop/a.ts");
+    assert_eq!(display_path("/home/x", None, "/home/x"), "~");
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn long_text_is_cut_at_the_end_with_a_mark() {
 #[test]
 fn a_long_folder_is_cut_between_folder_names_keeping_the_last_ones() {
     assert_eq!(clip_folder("~/Code/demo", 40), "~/Code/demo");
-    assert_eq!(clip_folder("/Users/someone/projects/client/website", 22), "/…/client/website");
-    assert_eq!(clip_folder("/Users/someone/projects/client/website", 12), "/…/website");
+    assert_eq!(clip_folder("/home/someone/projects/client/website", 22), "/…/client/website");
+    assert_eq!(clip_folder("/home/someone/projects/client/website", 12), "/…/website");
     assert_eq!(clip_folder("/a/folder-with-a-very-long-name", 12), "…y-long-name");
 }
