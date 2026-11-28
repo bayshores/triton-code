@@ -4,7 +4,7 @@ use std::io::{IsTerminal, Write};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event as TermEvent};
+use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event as TermEvent};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use triton_code::args::{Flags, Mode, parse_args, usage_text};
 use triton_code::clipboard::copy_text;
@@ -18,7 +18,7 @@ use triton_code::keys::{editor_key, mouse_event};
 use triton_code::look::NOTICE;
 use triton_code::models::fetch_models;
 use triton_code::oneshot::{OneShot, Step};
-use triton_code::paths::home_dir;
+use triton_code::paths::{home_dir, plain_path};
 use triton_code::plain::Plain;
 use triton_code::protocol::Incoming;
 use triton_code::rows::Ctx;
@@ -49,6 +49,7 @@ fn run(argv: &[&str], env: &Env) -> Result<i32, Fault> {
         return Ok(0);
     }
     let config = load_config(env, &flags)?;
+    prepare_console();
     let cwd = working_folder(&flags)?;
     let theme = Theme::new(color_support(std::io::stdout().is_terminal(), env));
     let place = Place { config: &config, env, cwd: &cwd, home: home_dir(), utc_offset: utc_offset(), theme };
@@ -65,7 +66,8 @@ fn working_folder(flags: &Flags) -> Result<String, Fault> {
     let asked = flags.cwd.clone().unwrap_or_else(|| ".".to_string());
     let failed = |error: std::io::Error| Fault::Config(format!("Cannot use the folder {asked}: {error}"));
     std::fs::create_dir_all(&asked).map_err(failed)?;
-    Ok(std::fs::canonicalize(&asked).map_err(failed)?.to_string_lossy().into_owned())
+    let real = std::fs::canonicalize(&asked).map_err(failed)?;
+    Ok(plain_path(&real.to_string_lossy()).to_string())
 }
 
 /// Where and how this run works: the same for every way of running.
@@ -211,19 +213,50 @@ fn plain(place: &Place, flags: &Flags) -> Result<i32, Fault> {
 
 /// The terminal as the live interface needs it: keys arrive one by one, and a
 /// paste arrives whole. Dropping it gives the terminal back.
-struct RawTerminal;
+struct RawTerminal {
+    /// Windows only: the console is reporting the mouse.
+    mouse: bool,
+}
 
 impl RawTerminal {
     fn enter() -> Result<RawTerminal, Fault> {
         let failed = |error: std::io::Error| Fault::Config(format!("Cannot take over the terminal: {error}. Try --plain."));
         enable_raw_mode().map_err(failed)?;
-        crossterm::execute!(std::io::stdout(), EnableBracketedPaste).map_err(failed)?;
-        Ok(RawTerminal)
+        // An old Windows console has no whole-paste mode; a paste then arrives as typed keys.
+        let _ = crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
+        Ok(RawTerminal { mouse: false })
+    }
+
+    /// Write a frame, and say whether the mouse is wanted after it.
+    fn show(&mut self, text: &str, mouse: bool) {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+        self.mouse(mouse);
+    }
+
+    /// Windows reports the mouse through the console, not through codes written
+    /// to the screen, so it is switched here whenever the view changes.
+    fn mouse(&mut self, wanted: bool) {
+        if cfg!(windows) && wanted != self.mouse {
+            let mut out = std::io::stdout();
+            let _ = if wanted { crossterm::execute!(out, EnableMouseCapture) } else { crossterm::execute!(out, DisableMouseCapture) };
+        }
+        self.mouse = wanted;
     }
 }
 
+/// Windows only: let the console understand color and cursor codes.
+#[cfg(windows)]
+fn prepare_console() {
+    let _ = crossterm::ansi_support::supports_ansi();
+}
+
+#[cfg(not(windows))]
+fn prepare_console() {}
+
 impl Drop for RawTerminal {
     fn drop(&mut self) {
+        self.mouse(false);
         // Mouse reports are turned off here as well, so a crash does not leave them on.
         print!("\u{1b}[?1006l\u{1b}[?1002l\u{1b}[?1000l");
         let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
@@ -251,7 +284,7 @@ const IDLE: Duration = Duration::from_millis(1_000);
 fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
     let (sender, inbox) = mpsc::channel();
     let mut engine = place.engine(&sender)?;
-    let raw = RawTerminal::enter()?;
+    let mut raw = RawTerminal::enter()?;
     read_terminal(sender.clone());
     let mut out = std::io::stdout();
     let mut session = place.session(true);
@@ -272,7 +305,7 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
         }
         let farewell = place.carry_out(&mut session, &sender, &mut out);
         let text = if farewell.is_some() { tui.close(&session, &place.ctx()) } else { tui.draw(&session, &place.ctx(), terminal_size().1) };
-        let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+        raw.show(&text, farewell.is_none() && tui.view() == View::Fullscreen);
         if let Some(farewell) = farewell {
             drop(raw);
             print!("{}{farewell}", if farewell.is_empty() { "" } else { "\n" });

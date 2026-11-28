@@ -22,7 +22,16 @@ pub fn display_path(path: &str, cwd: Option<&str>, home: &str) -> String {
 
 /// The home folder of the person running the program.
 pub fn home_dir() -> String {
-    std::env::var("HOME").unwrap_or_default()
+    std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default()
+}
+
+/// Windows gives a folder's real path as `\\?\C:\work`; many programs do not
+/// take that form, so the plain `C:\work` is used. Other paths stay as they are.
+pub fn plain_path(path: &str) -> &str {
+    match path.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => rest,
+        _ => path,
+    }
 }
 
 fn length(text: &str) -> usize {

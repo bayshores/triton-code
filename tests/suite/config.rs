@@ -2,7 +2,7 @@
 
 use serde_json::json;
 use triton_code::args::{Flags, Mode};
-use triton_code::config::{load_config, normalize_base_url, read_settings, resolve_home, write_settings};
+use triton_code::config::{key_advice, load_config, normalize_base_url, read_settings, resolve_home, write_settings};
 use triton_code::env::Env;
 use triton_code::fault::Fault;
 
@@ -22,7 +22,8 @@ fn the_base_url_loses_a_trailing_slash_and_may_not_carry_v1() {
 #[test]
 fn the_home_is_triton_code_home_or_a_folder_in_the_users_home() {
     assert_eq!(resolve_home(&Env::of(&[("TRITON_CODE_HOME", "/tmp/h"), ("HOME", "/home/x")])).to_str(), Some("/tmp/h"));
-    assert_eq!(resolve_home(&Env::of(&[("HOME", "/home/x")])).to_str(), Some("/home/x/.triton-code"));
+    assert_eq!(resolve_home(&Env::of(&[("HOME", "/home/x")])), std::path::Path::new("/home/x").join(".triton-code"));
+    assert_eq!(resolve_home(&Env::of(&[("USERPROFILE", "C:\\Users\\x")])), std::path::Path::new("C:\\Users\\x").join(".triton-code"), "Windows has no HOME");
 }
 
 #[test]
@@ -30,7 +31,9 @@ fn a_missing_key_is_reported_with_the_export_line() {
     let home = temp_dir("nokey");
     let env = Env::of(&[("TRITON_CODE_HOME", home.to_str().unwrap())]);
     let Err(Fault::MissingKey(text)) = load_config(&env, &Flags::default()) else { panic!("expected a missing key") };
-    assert_eq!(text, "Set your key: export TRITONAI_API_KEY=\"...\"");
+    assert_eq!(text, key_advice(cfg!(windows)));
+    assert_eq!(key_advice(false), "Set your key: export TRITONAI_API_KEY=\"...\"");
+    assert_eq!(key_advice(true), "Set your key, then open a new terminal window: setx TRITONAI_API_KEY \"...\"");
 }
 
 #[test]

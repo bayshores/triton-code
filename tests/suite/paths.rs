@@ -1,6 +1,6 @@
 //! Paths on screen: short when possible, and never cut so the file name is lost.
 
-use triton_code::paths::{clip_end, clip_folder, clip_start, display_path};
+use triton_code::paths::{plain_path, clip_end, clip_folder, clip_start, display_path};
 
 #[test]
 fn a_path_inside_the_working_folder_is_shown_relative_to_it() {
@@ -35,4 +35,11 @@ fn a_long_folder_is_cut_between_folder_names_keeping_the_last_ones() {
     assert_eq!(clip_folder("/home/someone/projects/client/website", 22), "/…/client/website");
     assert_eq!(clip_folder("/home/someone/projects/client/website", 12), "/…/website");
     assert_eq!(clip_folder("/a/folder-with-a-very-long-name", 12), "…y-long-name");
+}
+
+#[test]
+fn a_windows_real_path_loses_its_prefix() {
+    assert_eq!(plain_path(r"\\?\C:\work\app"), r"C:\work\app");
+    assert_eq!(plain_path(r"\\?\UNC\server\share"), r"\\?\UNC\server\share");
+    assert_eq!(plain_path("/work/app"), "/work/app");
 }

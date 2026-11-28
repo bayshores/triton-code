@@ -27,6 +27,7 @@ fn a_256_color_terminal_gets_the_nearest_palette_color() {
 fn color_is_off_for_pipes_and_for_no_color_and_on_for_a_terminal() {
     let none = Env::of(&[]);
     assert_eq!(color_support(false, &none), ColorDepth::None);
+    assert_eq!(color_support(true, &Env::of(&[("WT_SESSION", "1")])), ColorDepth::TrueColor, "Windows Terminal");
     assert_eq!(color_support(true, &Env::of(&[("NO_COLOR", "1"), ("COLORTERM", "truecolor")])), ColorDepth::None);
     assert_eq!(color_support(true, &Env::of(&[("TERM", "dumb")])), ColorDepth::None);
     assert_eq!(color_support(true, &Env::of(&[("TERM", "xterm-256color")])), ColorDepth::Indexed);

@@ -18,6 +18,37 @@ pub const PROVIDER: &str = "tritonai";
 
 const MISSING: &str = "Triton Code needs the Codex engine. Install it with: npm install -g @openai/codex";
 
+/// The program that runs the engine, and the arguments that come before the engine's own.
+/// TRITON_CODEX_BIN names the program; TRITON_CODEX_ENTRY, when set, is a script that
+/// program runs (the npm package starts the engine as `node codex.js`).
+pub fn engine_program(env: &Env, windows: bool) -> (String, Vec<String>) {
+    if let Some(program) = env.filled("TRITON_CODEX_BIN") {
+        return (program.to_string(), env.filled("TRITON_CODEX_ENTRY").map(str::to_string).into_iter().collect());
+    }
+    match npm_entry(env).filter(|_| windows) {
+        Some(script) => ("node".to_string(), vec![script]),
+        None => ("codex".to_string(), Vec::new()),
+    }
+}
+
+/// On Windows, npm installs the engine as `codex.cmd`, which cannot be started
+/// like a program. This finds the script behind it: the first folder of PATH
+/// that holds `codex.cmd` also holds `node_modules/@openai/codex/bin/codex.js`.
+/// A folder with a real `codex.exe` earlier in PATH wins, and gives `None`.
+pub fn npm_entry(env: &Env) -> Option<String> {
+    let folders = env.filled("PATH").or(env.filled("Path"))?;
+    for folder in std::env::split_paths(folders) {
+        if folder.join("codex.exe").is_file() {
+            return None;
+        }
+        let script = folder.join("node_modules").join("@openai").join("codex").join("bin").join("codex.js");
+        if folder.join("codex.cmd").is_file() && script.is_file() {
+            return Some(script.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
 /// The folder the engine keeps its own files in, inside Triton's home, so the
 /// user's own Codex setup is never read or changed.
 pub fn engine_home(config: &Config) -> PathBuf {
@@ -55,7 +86,9 @@ impl Engine {
         let failed = |error: std::io::Error| Fault::Config(format!("Cannot start the engine: {error}"));
         fs::create_dir_all(&home).map_err(failed)?;
         let log = File::create(config.home.join("engine.log")).map_err(failed)?;
-        let mut child = Command::new(env.filled("TRITON_CODEX_BIN").unwrap_or("codex"))
+        let (program, first) = engine_program(env, cfg!(windows));
+        let mut child = Command::new(program)
+            .args(first)
             .args(launch_args(config))
             .env("CODEX_HOME", &home)
             .stdin(Stdio::piped())

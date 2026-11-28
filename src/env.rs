@@ -22,6 +22,11 @@ impl Env {
         self.0.get(name).map(String::as_str)
     }
 
+    /// The person's home folder: HOME, or USERPROFILE on Windows.
+    pub fn home(&self) -> Option<&str> {
+        self.filled("HOME").or(self.filled("USERPROFILE"))
+    }
+
     /// The value of `name`, when it is set and not empty.
     pub fn filled(&self, name: &str) -> Option<&str> {
         self.get(name).filter(|value| !value.is_empty())

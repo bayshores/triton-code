@@ -11,5 +11,6 @@ fn an_offset_is_hours_and_minutes_with_a_sign() {
 
 #[test]
 fn anything_else_is_no_offset() {
-    assert_eq!((parse_offset(""), parse_offset("0800"), parse_offset("+08:00"), parse_offset("-08")), (None, None, None, None));
+    assert_eq!((parse_offset(""), parse_offset("0800"), parse_offset("+08:0"), parse_offset("-08")), (None, None, None, None));
+    assert_eq!((parse_offset("-08:00"), parse_offset("+05:30")), (Some(-28_800), Some(19_800)), "the form PowerShell prints");
 }

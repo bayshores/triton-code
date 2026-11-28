@@ -168,6 +168,8 @@ pub fn color_support(is_terminal: bool, env: &Env) -> ColorDepth {
     }
     match env.get("COLORTERM") {
         Some("truecolor") | Some("24bit") => ColorDepth::TrueColor,
+        // Windows Terminal shows every color and does not say so in COLORTERM.
+        _ if env.filled("WT_SESSION").is_some() => ColorDepth::TrueColor,
         _ => ColorDepth::Indexed,
     }
 }

@@ -8,14 +8,21 @@ pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64)
 }
 
-/// How many seconds local time is ahead of UTC, asked from the system's `date`; 0 when that fails.
+/// How many seconds local time is ahead of UTC, asked from the system (`date`,
+/// or PowerShell on Windows); 0 when that fails.
 pub fn utc_offset() -> i64 {
-    let asked = Command::new("date").arg("+%z").output().ok();
+    let asked = if cfg!(windows) {
+        Command::new("powershell").args(["-NoProfile", "-Command", "Get-Date -Format zzz"]).output().ok()
+    } else {
+        Command::new("date").arg("+%z").output().ok()
+    };
     asked.and_then(|output| parse_offset(String::from_utf8_lossy(&output.stdout).trim())).unwrap_or(0)
 }
 
-/// "-0800" as seconds: -28800.
+/// "-0800" or "-08:00" as seconds: -28800.
 pub fn parse_offset(text: &str) -> Option<i64> {
+    let joined = text.replacen(':', "", 1);
+    let text = if text.len() == 6 && text.as_bytes()[3] == b':' { joined.as_str() } else { text };
     let sign = match text.chars().next()? {
         '+' => 1,
         '-' => -1,

@@ -1,0 +1,25 @@
+{
+  "name": "triton-code",
+  "version": "0.0.0",
+  "description": "Unofficial terminal coding agent for UC San Diego's TritonAI gateway. Not affiliated with or endorsed by UC San Diego, the TritonAI team, OpenAI or Anthropic.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bayshores/triton-code.git"
+  },
+  "bin": {
+    "triton-code": "bin/triton-code.js"
+  },
+  "files": [
+    "bin",
+    "vendor",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@openai/codex": "0.169.0"
+  }
+}

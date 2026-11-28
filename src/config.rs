@@ -48,7 +48,7 @@ pub fn normalize_base_url(raw: &str) -> Result<String, Fault> {
 pub fn resolve_home(env: &Env) -> PathBuf {
     match env.get("TRITON_CODE_HOME") {
         Some(home) => PathBuf::from(home),
-        None => Path::new(env.get("HOME").unwrap_or(".")).join(".triton-code"),
+        None => Path::new(env.home().unwrap_or(".")).join(".triton-code"),
     }
 }
 
@@ -74,10 +74,18 @@ fn setting<'a>(settings: &'a Settings, name: &str) -> Option<&'a str> {
     settings.get(name).and_then(Value::as_str)
 }
 
+/// How to set the key, in the words of the system the program runs on.
+pub fn key_advice(windows: bool) -> String {
+    if windows {
+        return format!("Set your key, then open a new terminal window: setx {KEY_NAME} \"...\"");
+    }
+    format!("Set your key: export {KEY_NAME}=\"...\"")
+}
+
 /// The effective config from the environment, the flags and triton.json.
 pub fn load_config(env: &Env, flags: &Flags) -> Result<Config, Fault> {
     if env.filled(KEY_NAME).is_none() {
-        return Err(Fault::MissingKey(format!("Set your key: export {KEY_NAME}=\"...\"")));
+        return Err(Fault::MissingKey(key_advice(cfg!(windows))));
     }
     let home = resolve_home(env);
     fs::create_dir_all(&home).map_err(|error| Fault::Config(format!("Cannot create {}: {error}", home.display())))?;
