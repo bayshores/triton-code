@@ -62,7 +62,8 @@ jobs:
       - name: Add an MCP server that npx starts, and list its tools
         if: ${{ !cancelled() }}
         run: |
-          server=$(node -p 'process.cwd().split(path.sep).join("/")')/.github/test-mcp
+          # The folder with forward slashes; on Windows `pwd -W` gives it with its drive letter.
+          server="$(pwd -W 2>/dev/null || pwd)/.github/test-mcp"
           npx --yes "$server" < /dev/null
           printf '%s\n' "/mcp add dice npx --yes $server" | TRITONAI_API_KEY=made-up TRITON_BASE_URL=http://127.0.0.1:8089 TRITON_CODE_HOME="$RUNNER_TEMP/triton-mcp-home" triton-code --plain | tee mcp.txt
           grep -q "dice   1 tool: roll" mcp.txt
