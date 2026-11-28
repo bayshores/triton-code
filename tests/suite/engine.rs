@@ -13,7 +13,7 @@ fn config() -> Config {
 
 #[test]
 fn the_engine_keeps_its_files_inside_triton_s_home() {
-    assert_eq!(engine_home(&config()).to_str(), Some("/tmp/th/codex"));
+    assert_eq!(engine_home(&config()), std::path::Path::new("/tmp/th").join("codex"));
 }
 
 #[test]

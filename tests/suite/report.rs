@@ -30,7 +30,8 @@ fn config_names_the_file_each_value_and_how_to_change_it() {
     let home = std::path::Path::new("/home/x/.triton-code");
     let settings = json!({ "model": "api-glm-5.3", "workingWords": ["Surfing", ["Paddling", "Paddled"]] });
     let text = config_text(home, settings.as_object().expect("an object"));
-    assert!(text.starts_with("settings file: /home/x/.triton-code/triton.json\nmodel:        api-glm-5.3   change: /model <name>\n"));
+    let file = home.join("triton.json");
+    assert!(text.starts_with(&format!("settings file: {}\nmodel:        api-glm-5.3   change: /model <name>\n", file.display())));
     assert!(text.contains("mode:         (not saved; auto is used)   change: /mode <mode>"));
     assert!(text.ends_with("workingWords: Surfing, Paddling   change: edit the file"));
 }
