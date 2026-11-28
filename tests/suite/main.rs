@@ -1,8 +1,10 @@
 //! All tests in one program, so the computer links once.
 
+mod ansi;
 mod args;
 mod config;
 mod engine;
+mod markdown;
 mod modes;
 mod oneshot;
 mod paths;

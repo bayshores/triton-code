@@ -2,16 +2,19 @@
 //! gateway. It draws the screen and asks for approvals; the open-source Codex
 //! engine, run as a child program, talks to the model and runs the tools.
 
+pub mod ansi;
 pub mod args;
 pub mod config;
 pub mod engine;
 pub mod env;
 pub mod fault;
 pub mod look;
+pub mod markdown;
 pub mod modes;
 pub mod oneshot;
 pub mod paths;
 pub mod protocol;
+pub mod table;
 pub mod theme;
 pub mod width;
 pub mod words;
