@@ -88,7 +88,7 @@ switches to full.
 | `@` | name a file; `tab` fills it in |
 | `!` | run a shell command yourself; the agent sees the output |
 | `\` then `enter` | new line |
-| `esc` | stop the turn; twice clears the input |
+| `esc` | stop what is working, teammates too; twice clears the input |
 | `ctrl+o` | show everything in full: thinking, steps, results. `/` searches |
 | `pgup` `pgdn` | scroll the conversation; the mouse wheel works too |
 | click | open or close a step or a group of steps |
@@ -134,12 +134,49 @@ model and effort each would use.
   agent can give a helper one of those three models, or yours.
 - **While it works** it shows as one step with its model, counting what it does.
   It works in the same folder and the same mode, and a question it has for you
-  names it. `esc` stops it. At most three work at once; a helper cannot start
-  helpers. `/usage` counts their tokens on a line of its own.
+  names it. `esc` stops it. At most three helpers and teammates work at once; a
+  helper cannot start helpers. `/usage` counts their tokens on a line of its
+  own.
 - **Permission.** A task the agent writes goes into the helper's instructions,
   not into a message from you, so auto mode's reviewer does not take it for
   your permission.
 - With `-p` (one turn, then exit) there are no helper agents.
+
+## Teams
+
+A team is your conversation, called the **lead**, and up to three teammates. A
+teammate is another agent with a conversation of its own. It stays open, works
+at the same time as the lead, and sends messages. Ask for one in plain words:
+"start a teammate called ada to check the tests, and one called bo to read the
+docs".
+
+| You type | What happens |
+|---|---|
+| `/team` | list the teammates: model, state, steps and tokens |
+| `/team <name>` | watch its conversation live; `q` closes it (with `--plain` it is printed) |
+| `/tell <name> <message>` | write to it yourself |
+| `/team stop <name>` | end it |
+| `esc` | stop all work now; teammates stay, and their messages wait until you write |
+
+- **Messages.** Teammates write to each other and to the lead. You see each one
+  as a row such as `ada → lead: ...`. When a teammate finishes, the lead gets its
+  answer or its error.
+- **Permission.** A message from an agent arrives as a tool's result, never as
+  your words, so it approves nothing. What you type with `/tell` is your own
+  words; the lead hears of it with that teammate's next message.
+- **Mode, folder and model.** Teammates work in the same folder and the same
+  mode as you, and a question one has for you carries its name. You can ask for
+  a model, an effort level or a helper agent's instructions for each.
+- **Limits.** Three teammates. Three helpers and teammates work at once; the
+  rest wait. After 20 turns that team messages started without a message from
+  you, the messages wait. With `-p` or piped input there are no teams.
+- **The end.** `/clear`, going to another conversation with `/resume`, and
+  quitting end the team. Teammates are not saved. A conversation saved by an
+  earlier version cannot start a team; `/clear` starts one that can.
+- **Cost.** Each teammate is a whole conversation, so a team uses much more
+  gateway credit. `/usage` counts teammates on a line of its own.
+- **Not built:** a shared to-do list, split panes, teammates inside teammates,
+  bringing teammates back after quitting, hooks for teams, a mode per teammate.
 
 ## MCP servers, plugins and hooks
 
@@ -249,8 +286,11 @@ conversation; `/init` asks it to write one.
   asking. Install only what you trust. The engine
   also downloads OpenAI's public plugin catalog, which `/plugins` lists as
   `openai-api-curated`.
-- **Auto mode.** A second model decides what may run. It can be wrong. Use
-  `supervised` or `edits` for work you cannot undo.
+- **Auto mode.** A second model decides what may run. It can be wrong.
+- **Files in your folder.** In `auto` and `edits` mode the agent and its
+  teammates change files there without asking, and a model can overwrite a file
+  you did not mean it to touch. For work you cannot undo, use `supervised` or
+  keep the folder in Git.
 
 ## Develop
 

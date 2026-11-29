@@ -454,3 +454,18 @@ fn a_refused_compaction_does_not_keep_the_lead_s_messages_back() {
     session.incoming(&mut link, Incoming::Answer { id: asked as u64, outcome: Err("no".to_string()) });
     assert_eq!(since(&link, asked), ["thread/inject_items", "turn/start"]);
 }
+
+#[test]
+fn the_lead_hears_what_the_user_told_a_teammate_with_its_next_message() {
+    let (mut session, mut link) = leading("teams-told");
+    start(&mut session, &mut link, "ada", "m1");
+    session.line(&mut link, "/tell ada add one");
+    let before = link.requests.len();
+    send(&mut session, &mut link, "m1", 60, "lead", "it is 71");
+    assert_eq!(delivered(&link, before), ("t1", "Message from ada:\nThe user wrote to me directly: add one\n\nit is 71"));
+    // The row on screen is the message alone, and the lead is told once.
+    assert!(said(&session).contains("ada → lead: it is 71"), "{}", said(&session));
+    let before = link.requests.len();
+    send(&mut session, &mut link, "m1", 61, "lead", "done");
+    assert_eq!(delivered(&link, before), ("t1", "Message from ada:\ndone"));
+}

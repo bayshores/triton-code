@@ -53,6 +53,8 @@ struct Mate {
     problem: Option<String>,
     steps: usize,
     post: Vec<Post>,
+    /// What the user wrote to it that the lead has not heard of.
+    told: Vec<String>,
     /// Its own conversation, for `/team <name>`.
     log: Transcript,
     feed: FeedState,
@@ -191,8 +193,8 @@ impl Session {
         log.note(&format!("Task: {task}"), Some(Tone::Grey), false);
         self.team.count += 1;
         let (id, feed) = (self.team.count, FeedState::default());
-        let (post, last) = (Vec::new(), String::new());
-        let mate = Mate { id, name, pick, call: None, thread: None, working: false, stopped: false, last, problem: None, steps: 0, post, log, feed };
+        let (post, told, last) = (Vec::new(), Vec::new(), String::new());
+        let mate = Mate { id, name, pick, call: None, thread: None, working: false, stopped: false, last, problem: None, steps: 0, post, told, log, feed };
         Ok((mate, instructions))
     }
 
@@ -309,11 +311,18 @@ impl Session {
             self.note(&row);
         }
         if to == team::LEAD {
-            self.team.post.push((from.to_string(), words.to_string()));
+            let words = self.with_told(from, words);
+            self.team.post.push((from.to_string(), words));
         } else if let Some(mate) = self.team.mates.iter_mut().find(|mate| mate.name == to) {
             mate.log.note(&row, Some(Tone::Grey), false);
             mate.post.push(Post::Letter { from: from.to_string(), words: words.to_string() });
         }
+    }
+
+    /// A message to the lead begins with what the user wrote to its sender: the lead did not see that.
+    fn with_told(&mut self, name: &str, words: &str) -> String {
+        let mate = self.team.mates.iter_mut().find(|mate| mate.name == name);
+        team::with_told(&mate.map(|mate| std::mem::take(&mut mate.told)).unwrap_or_default(), words)
     }
 
     fn stop_called(&mut self, link: &mut dyn Link, id: &Value, given: &Value) {
@@ -432,7 +441,10 @@ impl Session {
             match post {
                 Post::Task => said.push(GIVEN.to_string()),
                 Post::Letter { from, words } => letters.push((from, words)),
-                Post::Words(words) => said.push(words),
+                Post::Words(words) => {
+                    self.team.mates[index].told.push(words.clone());
+                    said.push(words);
+                }
             }
         }
         self.inject(link, &thread, &letters);

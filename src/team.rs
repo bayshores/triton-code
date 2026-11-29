@@ -47,6 +47,8 @@ pub const PAUSED: &str = "The team took 20 turns without a message from you, so 
 /// Said when the user stops the work of a team.
 pub const TEAM_WAITS: &str = "The teammates stay and wait for you.";
 
+/// The most characters of the user's words repeated to the lead.
+const TOLD_LIMIT: usize = 500;
 /// The most characters of one message.
 const MESSAGE_LIMIT: usize = 20_000;
 /// The most characters of a message shown in one row.
@@ -163,6 +165,15 @@ pub fn idle_words(status: &str, last: &str, problem: Option<&str>) -> String {
         _ => format!("My turn was {status}."),
     };
     format!("I am idle now. {what}")
+}
+
+/// A teammate's message to the lead, after each line the user wrote to that teammate.
+pub fn with_told(told: &[String], words: &str) -> String {
+    if told.is_empty() {
+        return words.to_string();
+    }
+    let lines: Vec<String> = told.iter().map(|line| format!("The user wrote to me directly: {}", clip_end(line, TOLD_LIMIT))).collect();
+    format!("{}\n\n{words}", lines.join("\n"))
 }
 
 /// The row that shows a message passing: `ada → lead: …`.
