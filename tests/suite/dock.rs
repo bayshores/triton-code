@@ -32,6 +32,7 @@ const BASE: DockState = DockState {
     menu: 0,
     menu_off: false,
     help: false,
+    team: (0, 0),
     notice: "",
     skills: &[],
     files: &[],
@@ -250,4 +251,17 @@ fn a_typed_field_shows_what_to_type_and_the_line_being_typed() {
     ];
     assert_eq!(made.lines, expected);
     assert_eq!((made.row, made.col, made.answers.len(), made.input.0), (8, 5, 0, 8));
+}
+
+#[test]
+fn with_teammates_the_mode_row_counts_them_and_says_what_escape_stops() {
+    for (busy, team, start) in [
+        (false, (0, 1), "  auto · team: 1 idle · shift+tab switches"),
+        (false, (1, 0), "  auto · team: 1 working · esc stops the team"),
+        (true, (0, 1), "  auto · team: 1 idle · esc stops the turn"),
+        (true, (1, 1), "  auto · team: 1 working, 1 idle · esc stops all"),
+    ] {
+        let row = dock(&DockState { busy, team, ..BASE }).lines.last().cloned().unwrap_or_default();
+        assert!(row.starts_with(start), "{row}");
+    }
 }

@@ -300,9 +300,9 @@ impl Tui {
         session.line(link, &text);
     }
 
-    /// Ctrl+C: stop the turn; else clear what is typed; else exit on the second press.
+    /// Ctrl+C: stop what works; else clear what is typed; else exit on the second press.
     fn ctrl_c(&mut self, session: &mut Session, link: &mut dyn Link, now: u64) {
-        if session.busy {
+        if session.working() {
             session.stop(link);
         } else if !self.editor.chars.is_empty() {
             self.editor.set_text("");
@@ -313,12 +313,12 @@ impl Tui {
         }
     }
 
-    /// Escape: leave shell mode; stop the turn; when idle, a second press clears what is typed.
+    /// Escape: leave shell mode; stop what works; when idle, a second press clears what is typed.
     fn escape(&mut self, session: &mut Session, link: &mut dyn Link, now: u64) {
         if self.editor.text() == "!" {
             return self.editor.set_text("");
         }
-        if session.busy {
+        if session.working() {
             session.stop(link);
             return;
         }
@@ -354,6 +354,7 @@ impl Tui {
             menu: self.menu,
             menu_off: self.menu_off,
             help: self.help,
+            team: session.team_counts(),
             notice,
             skills: &skills,
             files: &files,

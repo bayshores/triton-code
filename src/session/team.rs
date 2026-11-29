@@ -102,7 +102,13 @@ impl Session {
 
     /// True while the conversation or a teammate works: there is something Escape stops.
     pub fn working(&self) -> bool {
-        self.busy || self.mates_working() > 0
+        self.busy || self.team_counts().0 > 0
+    }
+
+    /// How many teammates work (one that is starting counts), and how many are idle.
+    pub(crate) fn team_counts(&self) -> (usize, usize) {
+        let working = self.team.mates.iter().filter(|mate| mate.working || mate.thread.is_none()).count();
+        (working, self.team.mates.len() - working)
     }
 
     pub(super) fn mates_working(&self) -> usize {

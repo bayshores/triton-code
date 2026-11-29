@@ -77,6 +77,16 @@ impl Rig {
         self.session.incoming(&mut self.link, Incoming::Ask { id: json!(9), method: "item/commandExecution/requestApproval".to_string(), params });
     }
 
+    /// The agent starts the teammate ada; its conversation "m1" is open and its turn runs.
+    pub fn teammate(&mut self) {
+        let given = json!({ "name": "ada", "task": "read the tests" });
+        let params = json!({ "threadId": "t1", "turnId": "u", "callId": "c9", "tool": "start_teammate", "arguments": given });
+        self.session.incoming(&mut self.link, Incoming::Ask { id: json!(30), method: "item/tool/call".to_string(), params });
+        let asked = self.link.requests.len() as u64;
+        self.session.incoming(&mut self.link, Incoming::Answer { id: asked, outcome: Ok(json!({ "thread": { "id": "m1" } })) });
+        self.notice("turn/started", json!({ "threadId": "m1", "turn": { "id": "m1-u" } }));
+    }
+
     fn sent(&self) -> Vec<&str> {
         self.link.requests.iter().skip(2).map(|(method, _)| method.as_str()).collect()
     }
@@ -324,4 +334,15 @@ fn escape_on_a_typed_field_cancels_the_form() {
     assert_eq!(rig.link.replies, [(json!(9), json!({ "action": "cancel" }))]);
     let lines = rig.lines();
     assert_eq!(rig.tui.editor.text(), "", "what was typed for the field is gone: {lines:?}");
+}
+
+#[test]
+fn escape_and_ctrl_c_stop_a_working_teammate_also_when_the_conversation_is_idle() {
+    let mut rig = rig("tui-team-stop");
+    rig.teammate();
+    assert_eq!(rig.lines().last().map(String::as_str), Some("  auto · team: 1 working · esc stops the team"));
+    rig.press(Press::Escape);
+    rig.key(Key::ctrl('c'));
+    let stops = rig.sent().iter().filter(|method| **method == "turn/interrupt").count();
+    assert_eq!((stops, rig.session.done), (2, false));
 }

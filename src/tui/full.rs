@@ -71,7 +71,7 @@ impl Tui {
     /// What to write now, so the terminal shows the session as it is.
     pub fn draw(&mut self, session: &Session, ctx: &Ctx, height: usize) -> String {
         self.sync(session, ctx.now);
-        if session.asking().is_some() {
+        if session.asking().is_some() || self.watches_nobody(session) {
             self.close_pager();
         }
         self.feed_pager(session, ctx, height);
@@ -112,11 +112,23 @@ impl Tui {
         out
     }
 
-    /// The conversation in full, and the rows where each message from the user starts.
+    /// /team <name>: the detail view, on that teammate's conversation.
+    pub fn watch(&mut self, name: &str) {
+        self.close_pager();
+        self.open_pager(name);
+    }
+
+    /// True when the view is on a teammate that is gone.
+    fn watches_nobody(&self, session: &Session) -> bool {
+        self.pager.as_ref().is_some_and(|pager| !pager.watched.is_empty() && session.teammate_log(&pager.watched).is_none())
+    }
+
+    /// The conversation the detail view shows, in full, and the rows where each message from the user starts.
     fn verbose_rows(&mut self, session: &Session, ctx: &Ctx) -> (Vec<String>, Vec<usize>) {
-        let laid = layout_owned(&session.log.entries, &Ctx { verbose: true, ..*ctx }, &mut self.cache);
-        let starts =
-            |row: &usize| *row > 0 && laid.owners[*row] != laid.owners[*row - 1] && matches!(session.log.entries[laid.owners[*row]].item, Item::User(_));
+        let watched = self.pager.as_ref().and_then(|pager| session.teammate_log(&pager.watched));
+        let log = watched.unwrap_or(&session.log);
+        let laid = layout_owned(&log.entries, &Ctx { verbose: true, ..*ctx }, &mut self.cache);
+        let starts = |row: &usize| *row > 0 && laid.owners[*row] != laid.owners[*row - 1] && matches!(log.entries[laid.owners[*row]].item, Item::User(_));
         let marks = (0..laid.rows.len()).filter(starts).map(|row| row + 1).collect();
         (laid.rows, marks)
     }
@@ -134,7 +146,7 @@ impl Tui {
         if self.pager.is_none() {
             let opens = key.ctrl && key.press == Press::Char('o') && session.asking().is_none();
             if opens {
-                self.open_pager();
+                self.open_pager("");
             }
             return opens;
         }
@@ -161,13 +173,16 @@ impl Tui {
     }
 
     /// The detail view has a screen of its own; in scrollback, the conversation's screen waits untouched.
-    fn open_pager(&mut self) {
+    /// `watched` names the teammate it shows, "" for the user's own conversation.
+    fn open_pager(&mut self, watched: &str) {
         if self.view == View::Scrollback {
             self.pending.push_str(ALT_ON);
         }
         self.painter.reset();
         self.pointer.clear();
-        self.pager = Some(Pager::default());
+        // Rows are kept by an item's number, and each conversation numbers its own.
+        self.cache.clear();
+        self.pager = Some(Pager { watched: watched.to_string(), ..Pager::default() });
     }
 
     pub(super) fn close_pager(&mut self) {
@@ -175,6 +190,7 @@ impl Tui {
             return;
         }
         self.pager_keys.clear();
+        self.cache.clear();
         self.painter.reset();
         if self.view == View::Scrollback {
             self.pending.push_str(&format!("{SHOW_CURSOR}{ALT_OFF}"));

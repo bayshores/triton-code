@@ -12,6 +12,7 @@ use crate::modes::mode_look;
 use crate::outcome::{format_tokens, more_lines};
 use crate::paths::clip_start;
 use crate::rows::{Ctx, change_preview};
+use crate::team::summary;
 use crate::theme::Tone;
 use crate::width::{char_width, clip_width, text_width, wrap_text, wrap_words};
 
@@ -56,6 +57,8 @@ pub struct DockState<'a> {
     pub menu_off: bool,
     /// The key list is open.
     pub help: bool,
+    /// How many teammates work, and how many are idle.
+    pub team: (usize, usize),
     /// A one-line message that takes the mode row's place.
     pub notice: &'a str,
     /// The installed skills, offered after a `$`, and the plugins' commands, offered after a `/`.
@@ -230,9 +233,22 @@ fn mode_row(state: &DockState, room: usize, ctx: &Ctx) -> String {
         return ctx.theme.paint(Tone::Shell, &clip_width(&format!("  {SHELL_HINT}"), room));
     }
     let word = state.mode.word();
-    let keys = if state.busy { " · esc stops the turn · enter queues a message" } else { " · shift+tab switches · / commands · ? keys" };
-    let rest = clip_width(keys, room.saturating_sub(2 + word.len()));
+    let rest = clip_width(&key_words(state), room.saturating_sub(2 + word.len()));
     format!("  {}{}", ctx.theme.paint(mode_look(state.mode).tone, word), ctx.theme.paint(Tone::Grey, &rest))
+}
+
+/// What the keys do now, after the team's count when there is one.
+fn key_words(state: &DockState) -> String {
+    let (working, idle) = state.team;
+    let keys = match (state.busy, working) {
+        (true, 0) => "esc stops the turn · enter queues a message",
+        (true, _) => "esc stops all · enter queues a message",
+        (false, 0) => "shift+tab switches · / commands · ? keys",
+        (false, _) => "esc stops the team",
+    };
+    let team = summary(working, idle);
+    let gap = if team.is_empty() { "" } else { " · " };
+    format!(" · {team}{gap}{keys}")
 }
 
 /// What the open list holds: matching commands or skills, or files for an "@" mention.

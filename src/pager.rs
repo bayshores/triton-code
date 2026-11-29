@@ -20,11 +20,13 @@ pub struct Pager {
     pub query: String,
     /// The row of the match the reader is on.
     pub hit: Option<usize>,
+    /// The teammate whose conversation is shown; empty for the user's own.
+    pub watched: String,
 }
 
 impl Default for Pager {
     fn default() -> Self {
-        Pager { top: 0, follow: true, typing: None, query: String::new(), hit: None }
+        Pager { top: 0, follow: true, typing: None, query: String::new(), hit: None, watched: String::new() }
     }
 }
 
@@ -60,12 +62,15 @@ pub fn pager_frame(rows: &[String], pager: &mut Pager, size: (usize, usize), the
 
 /// The last line: what the view is on the left, and on the right the search count or how to leave.
 fn foot_line(rows: &[String], pager: &Pager, width: usize) -> String {
-    let about = "  Everything in full · ctrl+o or q closes · / searches";
+    let about = match pager.watched.as_str() {
+        "" => "  Everything in full · ctrl+o or q closes · / searches".to_string(),
+        name => format!("  Teammate {name} · q closes · / searches"),
+    };
     let query = pager.typing.as_deref().unwrap_or(&pager.query);
     let left = match &pager.typing {
         Some(typed) => format!("  / {typed}"),
         None if !query.is_empty() => format!("{about} · n/N next match"),
-        None => about.to_string(),
+        None => about,
     };
     let keys = if pager.typing.is_some() { "enter keeps · esc cancels" } else { "" };
     let found = if query.is_empty() { String::new() } else { place(rows, pager, query) };

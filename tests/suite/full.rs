@@ -173,3 +173,23 @@ fn the_view_changes_while_running() {
     assert!(written.contains("said in full screen") && !written.contains("Triton Code"), "only what is new is printed under what was there");
     assert_eq!((View::from_setting(Some("default")), View::from_setting(None)), (View::Scrollback, View::Fullscreen));
 }
+
+#[test]
+fn watching_a_teammate_shows_its_conversation_live_until_q_or_until_it_is_gone() {
+    let mut rig = rig_view("full-watch", View::Fullscreen);
+    rig.session.log.note("only the lead says this", None, false);
+    rig.teammate();
+    rig.screen();
+    rig.tui.watch("ada");
+    let rows = rig.screen().1;
+    assert!(rows.iter().any(|row| row.contains("Task: read the tests")) && !rows.iter().any(|row| row.contains("only the lead")), "{rows:?}");
+    assert_eq!(rows[HEIGHT - 1], "  Teammate ada · q closes · / searches");
+    rig.notice("item/completed", json!({ "threadId": "m1", "item": { "type": "agentMessage", "id": "a1", "text": "All pass." } }));
+    rig.row_of("All pass.");
+    rig.press(Press::Char('q'));
+    rig.row_of("only the lead");
+    rig.tui.watch("ada");
+    rig.screen();
+    rig.session.line(&mut rig.link, "/team stop ada");
+    rig.row_of("Stopped ada.");
+}
