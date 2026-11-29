@@ -20,7 +20,7 @@ pub struct Pager {
     pub query: String,
     /// The row of the match the reader is on.
     pub hit: Option<usize>,
-    /// The teammate whose conversation is shown; empty for the user's own.
+    /// The agent whose conversation is shown; empty for the user's own.
     pub watched: String,
 }
 
@@ -64,7 +64,7 @@ pub fn pager_frame(rows: &[String], pager: &mut Pager, size: (usize, usize), the
 fn foot_line(rows: &[String], pager: &Pager, width: usize) -> String {
     let about = match pager.watched.as_str() {
         "" => "  Everything in full · ctrl+o or q closes · / searches".to_string(),
-        name => format!("  Teammate {name} · q closes · / searches"),
+        name => format!("  Agent {name} · q closes · / searches"),
     };
     let query = pager.typing.as_deref().unwrap_or(&pager.query);
     let left = match &pager.typing {

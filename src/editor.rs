@@ -113,6 +113,24 @@ impl Editor {
         self.history = history;
     }
 
+    /// True when the arrows are not going through earlier inputs.
+    pub fn at_newest(&self) -> bool {
+        self.recall == self.history.len()
+    }
+
+    /// Take what is typed off the line, with the cursor's place.
+    pub fn take_draft(&mut self) -> (Vec<char>, usize) {
+        let taken = (std::mem::take(&mut self.chars), std::mem::take(&mut self.cursor));
+        self.put_draft((Vec::new(), 0));
+        taken
+    }
+
+    /// Put an earlier draft on the line, away from the earlier inputs.
+    pub fn put_draft(&mut self, (chars, cursor): (Vec<char>, usize)) {
+        self.recall = self.history.len();
+        (self.chars, self.cursor) = (chars, cursor);
+    }
+
     /// Take the typed text for sending: remember it and clear the line.
     pub fn take_submit(&mut self) -> String {
         let text = self.text();

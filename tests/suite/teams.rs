@@ -332,8 +332,9 @@ fn the_user_sees_the_teammates_and_stops_one() {
     session.line(&mut link, "/usage");
     assert!(said(&session).contains("teammates") && session.feed.tokens == 0, "{}", said(&session));
     session.line(&mut link, "/team ADA");
-    assert_eq!(session.effects.pop(), Some(Effect::Watch("ada".to_string())));
-    assert!(session.teammate_log("ada").is_some() && session.teammate_log("bo").is_none());
+    let ada = session.agents()[0].id;
+    assert_eq!(session.effects.pop(), Some(Effect::Watch(ada)));
+    assert!(session.agent_log(ada).is_some() && session.agents().len() == 1);
     for line in ["/team bo", "/team stop bo", "/tell bo hi"] {
         session.line(&mut link, line);
     }

@@ -15,7 +15,6 @@ use crate::protocol::{Link, thread_start, turn_start};
 use crate::report::export_text;
 use crate::team::{self, Row};
 use crate::theme::Tone;
-use crate::transcript::Transcript;
 
 /// How `/tell` is used.
 const TELL_USAGE: &str = "/tell <name> <message>   write to a helper or a teammate";
@@ -88,11 +87,6 @@ impl Session {
     /// How many agents work that no helper's task counts.
     pub(super) fn agents_working(&self) -> usize {
         self.agents.list.iter().filter(|agent| agent.working && agent.run.is_none()).count()
-    }
-
-    /// An agent's conversation, by its name.
-    pub fn teammate_log(&self, name: &str) -> Option<&Transcript> {
-        self.agents.list.iter().find(|agent| agent.name == name).map(|agent| &agent.log)
     }
 
     /// The tokens teammates have used.
@@ -368,8 +362,8 @@ impl Session {
         let Some((index, _)) = self.named(line) else { return self.nobody(first) };
         let agent = &self.agents.list[index];
         if self.setup.live {
-            let name = agent.name.clone();
-            return self.effects.push(Effect::Watch(name));
+            let id = agent.id;
+            return self.effects.push(Effect::Watch(id));
         }
         let text = export_text(&agent.log.entries, &self.setup.cwd, &self.setup.home, self.setup.utc_offset);
         self.say(&text);

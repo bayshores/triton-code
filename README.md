@@ -88,15 +88,35 @@ switches to full.
 | `@` | name a file; `tab` fills it in |
 | `!` | run a shell command yourself; the agent sees the output |
 | `\` then `enter` | new line |
-| `esc` | stop what is working, teammates too; twice clears the input |
+| `↓` then `enter`, or click a name | open a helper's or teammate's chat; see [Talking to an agent](#talking-to-an-agent) |
+| `esc` | stop what is working, teammates too; twice clears the input. In an agent's chat: go back |
 | `ctrl+o` | show everything in full: thinking, steps, results. `/` searches |
 | `pgup` `pgdn` | scroll the conversation; the mouse wheel works too |
 | click | open or close a step or a group of steps |
 | drag | select text and copy it |
-| `ctrl+c` twice, or `ctrl+d` | exit |
+| `ctrl+c` | clear what is typed; else stop what is working; else press it again to exit |
+| `ctrl+d` | exit |
 
 The interface takes the whole screen. `/tui default` keeps the conversation in
 the terminal's own scrollback instead; `/tui fullscreen` switches back.
+
+## Questions
+
+When a choice is yours to make, the agent can ask, in every mode: up to four
+questions, each with two to four choices and a line that explains each one.
+
+- `↑` `↓` choose and `enter` picks. Where several can be picked, `space` ticks
+  them and `Done` confirms.
+- The last row, **Type your own answer**, sends your words instead.
+- A choice with a drawing or code shows it under the list.
+- With several questions, `←` `→` move between them; **Send answers** sends.
+- `esc` does not answer: the agent stops.
+- If you are typing when a question appears, your letters stay in the message
+  box, and nothing is answered until you press `↑` or `↓`.
+- With `--plain`, type the number, numbers with commas, or your own words.
+- With `-p` or piped input the agent cannot ask. Helpers and teammates cannot
+  ask either. A conversation saved by an earlier version gets this after
+  `/clear`.
 
 ## Models and effort
 
@@ -142,6 +162,29 @@ model and effort each would use.
   your permission.
 - With `-p` (one turn, then exit) there are no helper agents.
 
+## Talking to an agent
+
+Once there is a helper or a teammate, a row above the input names every agent
+and what it is doing:
+
+```text
+  [main]   ada: working   bo: idle   general: done   ↓ choose
+```
+
+- **Open one.** Click its name, or press `↓`, choose with `←` `→` and press
+  `enter`. `/team <name>` does it too. The chat on screen is in brackets.
+- **Write to it.** In its chat, what you type goes to that agent, also after a
+  helper has finished its task. Each chat keeps its own unsent text.
+- **Go back.** `esc` goes back to your conversation and stops nothing. `ctrl+c`
+  clears what is typed, or stops only that agent.
+- **Commands.** A `/` command or a `!` line typed there runs in your own
+  conversation. `/copy` and `/export` act on the chat you are in.
+- **What your agent hears.** Work it handed out still reports by itself. What
+  you say to an agent that is idle or done reaches your agent with your next
+  message.
+- With `/tui default`, an agent's chat takes the whole screen until you go back.
+- `/clear`, `/resume` to another conversation and quitting end every agent.
+
 ## Teams
 
 A team is your conversation, called the **lead**, and up to three teammates. A
@@ -153,8 +196,8 @@ docs".
 | You type | What happens |
 |---|---|
 | `/team` | list the teammates: model, state, steps and tokens |
-| `/team <name>` | watch its conversation live; `q` closes it (with `--plain` it is printed) |
-| `/tell <name> <message>` | write to it yourself |
+| `/team <name>` | open its chat; `esc` goes back (with `--plain` it is printed) |
+| `/tell <name> <message>` | write to it, or to a helper, from your conversation |
 | `/team stop <name>` | end it |
 | `esc` | stop all work now; teammates stay, and their messages wait until you write |
 
@@ -162,8 +205,9 @@ docs".
   as a row such as `ada → lead: ...`. When a teammate finishes, the lead gets its
   answer or its error.
 - **Permission.** A message from an agent arrives as a tool's result, never as
-  your words, so it approves nothing. What you type with `/tell` is your own
-  words; the lead hears of it with that teammate's next message.
+  your words, so it approves nothing. What you type to a teammate, in its chat
+  or with `/tell`, is your own words; see
+  [Talking to an agent](#talking-to-an-agent) for when the lead hears of it.
 - **Mode, folder and model.** Teammates work in the same folder and the same
   mode as you, and a question one has for you carries its name. You can ask for
   a model, an effort level or a helper agent's instructions for each.

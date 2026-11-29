@@ -1,6 +1,7 @@
 //! The input area: its rows, the lists, the key list and the approval dialog.
 
 use serde_json::json;
+use triton_code::agent_bar::Bar;
 use triton_code::approval::{change_card, command_card, plan_card, tool_card};
 use triton_code::args::Mode;
 use triton_code::commands::MenuItem;
@@ -38,6 +39,8 @@ pub const BASE: DockState = DockState {
     files: &[],
     rows: 0,
     locked: false,
+    bar: Bar { agents: &[], shown: None, focus: None },
+    talk: None,
 };
 
 fn chars(text: &str) -> Vec<char> {
@@ -153,7 +156,7 @@ fn files_for_a_mention_are_listed_with_a_long_path_keeping_its_end() {
 #[test]
 fn the_key_list_takes_the_place_of_the_bottom_rows() {
     let made = dock(&DockState { help: true, ..BASE });
-    assert_eq!(made.lines.len(), 4 + 14);
+    assert_eq!(made.lines.len(), 4 + 15);
     assert_eq!(made.lines[4], "  /          commands");
     let wide = build_dock(&DockState { help: true, ..BASE }, &Ctx { width: 100, ..CTX });
     assert_eq!(wide.lines[4], "  /          commands           $          skills             @          mention a file");

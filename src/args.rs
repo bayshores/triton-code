@@ -3,9 +3,10 @@
 use crate::fault::Fault;
 
 /// How much the agent may do without asking.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Mode {
     /// Reading is free; every change asks.
+    #[default]
     Supervised,
     /// Changes inside the working folder are free; the rest asks.
     Edits,

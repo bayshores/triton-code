@@ -4,6 +4,7 @@
 //! above the top rule; the key list takes the place of the two bottom rows; a
 //! dialog takes the place of everything.
 
+use crate::agent_bar::{Bar, Spread, bar_row};
 use crate::approval::Card;
 use crate::args::Mode;
 use crate::commands::{MenuItem, command_list};
@@ -18,7 +19,7 @@ use crate::theme::Tone;
 use crate::width::{char_width, clip_width, text_width};
 
 /// What the input area shows.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct DockState<'a> {
     /// The mode the next message is sent under.
     pub mode: Mode,
@@ -70,6 +71,10 @@ pub struct DockState<'a> {
     pub rows: usize,
     /// Typing went to the message box, so an arrow comes before the dialog takes an answer.
     pub locked: bool,
+    /// The row of agents above the input; nothing is drawn without an agent.
+    pub bar: Bar<'a>,
+    /// In an agent's chat: its name, and whether ctrl+c stops it.
+    pub talk: Option<(&'a str, bool)>,
 }
 
 /// Where a character of the input is drawn.
@@ -122,13 +127,15 @@ pub struct Dock {
     pub answers: Vec<Area>,
     /// Which dialog this is, so a click cannot answer one that took its place; 0 when there is none.
     pub serial: u64,
+    /// The row of agents and where each name is on it.
+    pub bar: Option<(usize, Spread)>,
 }
 
 /// The most list rows shown at once.
 const LIST_ROWS: usize = 6;
 pub(crate) const POINTER: &str = "▸";
 const HELP_COLUMN: usize = 30;
-const KEY_HELP: [(&str, &str); 14] = [
+const KEY_HELP: [(&str, &str); 15] = [
     ("/", "commands"),
     ("$", "skills"),
     ("@", "mention a file"),
@@ -137,6 +144,7 @@ const KEY_HELP: [(&str, &str); 14] = [
     ("esc", "stop the turn"),
     ("\\ + enter", "new line"),
     ("↑ ↓", "history"),
+    ("↓ enter", "open an agent"),
     ("esc esc", "clear the input"),
     ("tab", "fill in from the list"),
     ("ctrl+o", "everything in full"),
@@ -174,19 +182,39 @@ pub fn build_dock(state: &DockState, ctx: &Ctx) -> Dock {
     let mut lines = queued_rows(state.queued, room, ctx);
     lines.extend(working_rows(state, room, ctx));
     lines.push(String::new());
+    let bar = push_bar(&mut lines, state, room, ctx);
     let items = list_items(state, room);
     let list = (!items.is_empty()).then(|| list_window(lines.len(), items.len(), state.menu));
     lines.extend(list.iter().flat_map(|span| list_rows(&items, span, state.menu, room, ctx)));
-    let rule = ctx.theme.paint(if shell { Tone::Shell } else { Tone::Rule }, &"─".repeat(room));
+    let tone = if shell { Tone::Shell } else { Tone::Rule };
+    let rule = ctx.theme.paint(tone, &"─".repeat(room));
     let (rows, spots) = layout_input(state.chars, room, usize::from(shell));
     let prompt = if shell { ctx.theme.paint(Tone::Shell, "!") } else { ctx.theme.paint(Tone::Accent, PROMPT) };
     let top = lines.len() + 1;
-    lines.push(rule.clone());
+    lines.push(state.talk.map_or_else(|| rule.clone(), |(name, _)| named_rule(name, tone, room, ctx)));
     lines.extend(prompted(&rows, &prompt));
     lines.push(rule);
     lines.extend(below_rows(state, room, ctx));
     let at = spots[state.cursor.min(state.chars.len())];
-    Dock { lines, row: top + at.row, col: at.col, list, input: (top, spots), answers: Vec::new(), serial: 0 }
+    Dock { lines, row: top + at.row, col: at.col, list, input: (top, spots), answers: Vec::new(), serial: 0, bar }
+}
+
+/// Add the row of agents, when there is one. Returns its row and where the names are.
+fn push_bar(lines: &mut Vec<String>, state: &DockState, room: usize, ctx: &Ctx) -> Option<(usize, Spread)> {
+    let (row, spread) = bar_row(&state.bar, room, &ctx.theme);
+    if spread.is_empty() {
+        return None;
+    }
+    lines.push(row);
+    Some((lines.len() - 1, spread))
+}
+
+/// The rule above the input in an agent's chat: whom the message goes to.
+fn named_rule(name: &str, tone: Tone, room: usize, ctx: &Ctx) -> String {
+    let words = clip_width(&format!("to {name}"), room.saturating_sub(6));
+    let rest = room.saturating_sub(4 + text_width(&words));
+    let paint = |tone, text: &str| ctx.theme.paint(tone, text);
+    format!("{} {} {}", paint(tone, "──"), paint(Tone::Accent, &words), paint(tone, &"─".repeat(rest)))
 }
 
 /// The rows of the input, the first with the prompt in its color.
@@ -255,6 +283,10 @@ fn mode_row(state: &DockState, room: usize, ctx: &Ctx) -> String {
 
 /// What the keys do now, after the team's count when there is one.
 fn key_words(state: &DockState) -> String {
+    if let Some((name, stops)) = state.talk {
+        let stop = if stops { format!(" · ctrl+c stops {name}") } else { String::new() };
+        return format!(" · esc goes back{stop}");
+    }
     let (working, idle) = state.team;
     let keys = match (state.busy, working) {
         (true, 0) => "esc stops the turn · enter queues a message",

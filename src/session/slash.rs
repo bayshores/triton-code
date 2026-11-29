@@ -41,8 +41,8 @@ impl Session {
             "agent" => self.agent_usage(),
             "team" => self.team_command(link, &command.arg),
             "tell" => self.tell_command(&command.arg),
-            "copy" => self.copy_command(),
-            "export" => self.export_command(&command.arg),
+            "copy" => self.copy_command(None),
+            "export" => self.export_command(None, &command.arg),
             "tui" => self.tui_command(&command.arg),
             "quit" => self.quit(),
             _ => self.engine_command(link, &command),
@@ -165,25 +165,46 @@ impl Session {
     }
 
     /// /copy: the last answer, as the model wrote it, goes to the clipboard.
-    fn copy_command(&mut self) {
-        let Some(text) = last_answer(&self.log.entries) else {
-            return self.say("Nothing to copy yet: the agent has not answered.");
+    fn copy_command(&mut self, chat: Option<u64>) {
+        let Some(text) = last_answer(&self.log_of(chat).entries) else {
+            return self.say_in(chat, "Nothing to copy yet: the agent has not answered.");
         };
-        self.say(&format!("Copied the last answer ({}).", count(text.chars().count(), "character")));
+        self.say_in(chat, &format!("Copied the last answer ({}).", count(text.chars().count(), "character")));
         self.effects.push(Effect::Copy(text));
     }
 
     /// /export: the conversation as a text file in the working folder; a file that is there is never written over.
-    fn export_command(&mut self, arg: &str) {
+    fn export_command(&mut self, chat: Option<u64>, arg: &str) {
         let name = if arg.is_empty() { export_name(self.log.now, self.setup.utc_offset) } else { arg.to_string() };
-        let text = export_text(&self.log.entries, &self.setup.cwd, &self.setup.home, self.setup.utc_offset);
-        let file = Path::new(&self.setup.cwd).join(&name);
+        let (cwd, home, offset) = (self.setup.cwd.clone(), self.setup.home.clone(), self.setup.utc_offset);
+        let text = export_text(&self.log_of(chat).entries, &cwd, &home, offset);
+        let file = Path::new(&cwd).join(&name);
         let written = std::fs::OpenOptions::new().write(true).create_new(true).open(file).and_then(|mut file| file.write_all(text.as_bytes()));
-        match written {
-            Ok(()) => self.say(&format!("Saved the conversation to {name}")),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => self.say(&format!("{name} is already there; give another name")),
-            Err(error) => self.say(&format!("/export failed: {error}")),
+        let words = match written {
+            Ok(()) => format!("Saved the conversation to {name}"),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => format!("{name} is already there; give another name"),
+            Err(error) => format!("/export failed: {error}"),
+        };
+        self.say_in(chat, &words);
+    }
+
+    /// A line typed in an agent's chat that is about that chat: `/copy` or `/export`. False for any other.
+    pub fn chat_command(&mut self, id: u64, line: &str) -> bool {
+        let Some(command) = parse_command(line).filter(|_| self.agent_log(id).is_some()) else { return false };
+        match command.name.as_str() {
+            "copy" => self.copy_command(Some(id)),
+            "export" => self.export_command(Some(id), &command.arg),
+            _ => return false,
         }
+        true
+    }
+
+    /// Triton Code's own words in a chat.
+    fn say_in(&mut self, chat: Option<u64>, words: &str) {
+        let now = self.log.now;
+        let log = self.log_of(chat);
+        log.now = now;
+        log.note(words, None, true);
     }
 
     /// /tui: say or change how the conversation is drawn; the choice is kept for the next start.

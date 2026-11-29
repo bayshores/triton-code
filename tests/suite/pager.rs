@@ -100,8 +100,8 @@ fn braces_go_to_the_message_before_and_after() {
 }
 
 #[test]
-fn watching_a_teammate_says_whose_conversation_it_is() {
+fn an_agent_s_conversation_says_whose_it_is() {
     let mut pager = Pager { watched: "ada".to_string(), ..Pager::default() };
     let frame = pager_frame(&rows(3), &mut pager, (60, 10), &PLAIN);
-    assert_eq!(frame[9], "  Teammate ada · q closes · / searches");
+    assert_eq!(frame[9], "  Agent ada · q closes · / searches");
 }

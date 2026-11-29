@@ -15,17 +15,17 @@ const HEIGHT: usize = 16;
 
 impl Rig {
     /// Draw a screen 60 columns wide and 16 rows high; the codes written and the rows shown.
-    fn screen(&mut self) -> (String, Vec<String>) {
+    pub(crate) fn screen(&mut self) -> (String, Vec<String>) {
         let written = self.tui.draw(&self.session, &ctx(self.now), HEIGHT);
         (written, self.tui.on_screen().iter().map(|row| strip_ansi(row)).collect())
     }
 
-    fn mouse(&mut self, mouse: Mouse, row: usize, col: usize) {
+    pub(crate) fn mouse(&mut self, mouse: Mouse, row: usize, col: usize) {
         self.now += 1_000;
         self.tui.mouse(mouse, Spot { row, col }, &mut self.session, &mut self.link, self.now);
     }
 
-    fn click(&mut self, row: usize, col: usize) {
+    pub(crate) fn click(&mut self, row: usize, col: usize) {
         self.mouse(Mouse::Down, row, col);
         self.tui.mouse(Mouse::Up, Spot { row, col }, &mut self.session, &mut self.link, self.now);
     }
@@ -35,7 +35,7 @@ impl Rig {
         (0..30).for_each(|line| self.session.log.note(&format!("line {line}"), None, false));
     }
 
-    fn row_of(&mut self, text: &str) -> usize {
+    pub(crate) fn row_of(&mut self, text: &str) -> usize {
         self.screen().1.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("no row with {text}"))
     }
 }
@@ -175,23 +175,14 @@ fn the_view_changes_while_running() {
 }
 
 #[test]
-fn watching_a_teammate_shows_its_conversation_live_until_q_or_until_it_is_gone() {
+fn an_open_chat_shows_what_the_agent_does_as_it_happens() {
     let mut rig = rig_view("full-watch", View::Fullscreen);
-    rig.session.log.note("only the lead says this", None, false);
     rig.teammate();
     rig.screen();
-    rig.tui.watch("ada");
-    let rows = rig.screen().1;
-    assert!(rows.iter().any(|row| row.contains("Task: read the tests")) && !rows.iter().any(|row| row.contains("only the lead")), "{rows:?}");
-    assert_eq!(rows[HEIGHT - 1], "  Teammate ada · q closes · / searches");
+    rig.tui.open_chat(Some(rig.session.agents()[0].id), &rig.session);
+    rig.row_of("Task: read the tests");
     rig.notice("item/completed", json!({ "threadId": "m1", "item": { "type": "agentMessage", "id": "a1", "text": "All pass." } }));
     rig.row_of("All pass.");
-    rig.press(Press::Char('q'));
-    rig.row_of("only the lead");
-    rig.tui.watch("ada");
-    rig.screen();
-    rig.session.line(&mut rig.link, "/team stop ada");
-    rig.row_of("Stopped ada.");
 }
 
 /// The command's first row and eleven more.

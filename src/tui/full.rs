@@ -10,7 +10,7 @@ use crate::protocol::Link;
 use crate::rows::{Ctx, layout_owned};
 use crate::screen::Screen;
 use crate::session::{Effect, Session};
-use crate::transcript::{Collapse, Item};
+use crate::transcript::{Collapse, Item, Transcript};
 use crate::view::{Hit, Scroll, full_frame, hit_test, with_selection};
 
 /// A screen of the program's own; leaving it brings back what the terminal showed before.
@@ -61,31 +61,44 @@ impl Tui {
         if view == self.view {
             return;
         }
+        self.open_chat(None, session);
         self.close_pager();
         self.leave();
         self.view = view;
-        session.log.collapse = self.collapse();
+        session.set_collapse(self.collapse());
         self.enter();
+    }
+
+    /// Take a screen of the program's own with the mouse, or give it back: for an agent's chat in scrollback.
+    pub(super) fn take_screen(&mut self, take: bool) {
+        let codes = if take { format!("{ALT_ON}{MOUSE_ON}") } else { format!("{MOUSE_OFF}{SHOW_CURSOR}{ALT_OFF}") };
+        self.pending.push_str(&codes);
+    }
+
+    /// The conversation on screen: the open agent's, else the user's own.
+    fn shown_log<'a>(&self, session: &'a Session) -> &'a Transcript {
+        self.chats.shown.and_then(|id| session.agent_log(id)).unwrap_or(&session.log)
     }
 
     /// What to write now, so the terminal shows the session as it is.
     pub fn draw(&mut self, session: &Session, ctx: &Ctx, height: usize) -> String {
         self.height = height;
         self.sync(session, ctx.now);
-        if session.asking().is_some() || self.watches_nobody(session) {
+        if session.asking().is_some() {
             self.close_pager();
         }
         self.feed_pager(session, ctx, height);
-        let frame = match (self.pager.is_some(), self.view) {
+        let frame = match (self.pager.is_some(), self.owns_screen()) {
             (true, _) => self.draw_pager(session, ctx, height),
-            (false, View::Fullscreen) => self.draw_full(session, ctx, height),
-            (false, View::Scrollback) => self.draw_scrollback(session, ctx, height),
+            (false, true) => self.draw_full(session, ctx, height),
+            (false, false) => self.draw_scrollback(session, ctx, height),
         };
         format!("{}{frame}", std::mem::take(&mut self.pending))
     }
 
     /// Leave for good: the terminal gets back what it showed, and in scrollback the rest of the conversation.
     pub fn close(&mut self, session: &Session, ctx: &Ctx) -> String {
+        self.open_chat(None, session);
         self.close_pager();
         let last = if self.view == View::Scrollback { self.close_scrollback(session, ctx) } else { String::new() };
         self.leave();
@@ -94,8 +107,8 @@ impl Tui {
 
     /// Full screen: the conversation in the rows on top, the input area on the bottom rows.
     fn draw_full(&mut self, session: &Session, ctx: &Ctx, height: usize) -> String {
-        let laid = layout_owned(&session.log.entries, ctx, &mut self.cache);
         let dock = self.dock(session, ctx);
+        let laid = layout_owned(&self.shown_log(session).entries, ctx, &mut self.cache);
         let frame = full_frame(laid, dock, &mut self.scroll, (ctx.width, height), &ctx.theme);
         if self.frame.as_ref().is_some_and(|old| old.top != frame.top) {
             self.pointer.clear();
@@ -113,21 +126,9 @@ impl Tui {
         out
     }
 
-    /// /team <name>: the detail view, on that teammate's conversation.
-    pub fn watch(&mut self, name: &str) {
-        self.close_pager();
-        self.open_pager(name);
-    }
-
-    /// True when the view is on a teammate that is gone.
-    fn watches_nobody(&self, session: &Session) -> bool {
-        self.pager.as_ref().is_some_and(|pager| !pager.watched.is_empty() && session.teammate_log(&pager.watched).is_none())
-    }
-
     /// The conversation the detail view shows, in full, and the rows where each message from the user starts.
     fn verbose_rows(&mut self, session: &Session, ctx: &Ctx) -> (Vec<String>, Vec<usize>) {
-        let watched = self.pager.as_ref().and_then(|pager| session.teammate_log(&pager.watched));
-        let log = watched.unwrap_or(&session.log);
+        let log = self.shown_log(session);
         let laid = layout_owned(&log.entries, &Ctx { verbose: true, ..*ctx }, &mut self.cache);
         let starts = |row: &usize| *row > 0 && laid.owners[*row] != laid.owners[*row - 1] && matches!(log.entries[laid.owners[*row]].item, Item::User(_));
         let marks = (0..laid.rows.len()).filter(starts).map(|row| row + 1).collect();
@@ -147,7 +148,7 @@ impl Tui {
         if self.pager.is_none() {
             let opens = key.ctrl && key.press == Press::Char('o') && session.asking().is_none();
             if opens {
-                self.open_pager("");
+                self.open_pager(session);
             }
             return opens;
         }
@@ -174,16 +175,17 @@ impl Tui {
     }
 
     /// The detail view has a screen of its own; in scrollback, the conversation's screen waits untouched.
-    /// `watched` names the teammate it shows, "" for the user's own conversation.
-    fn open_pager(&mut self, watched: &str) {
-        if self.view == View::Scrollback {
+    /// It shows the chat that is open.
+    fn open_pager(&mut self, session: &Session) {
+        if !self.owns_screen() {
             self.pending.push_str(ALT_ON);
         }
         self.painter.reset();
         self.pointer.clear();
         // Rows are kept by an item's number, and each conversation numbers its own.
         self.cache.clear();
-        self.pager = Some(Pager { watched: watched.to_string(), ..Pager::default() });
+        let watched = self.chats.shown.and_then(|id| session.chat(id)).map_or_else(String::new, |chat| chat.name.to_string());
+        self.pager = Some(Pager { watched, ..Pager::default() });
     }
 
     pub(super) fn close_pager(&mut self) {
@@ -193,7 +195,7 @@ impl Tui {
         self.pager_keys.clear();
         self.cache.clear();
         self.painter.reset();
-        if self.view == View::Scrollback {
+        if !self.owns_screen() {
             self.pending.push_str(&format!("{SHOW_CURSOR}{ALT_OFF}"));
         }
     }
@@ -202,17 +204,26 @@ impl Tui {
     fn dump(&mut self, rows: &[String]) {
         let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
         self.close_pager();
-        if self.view == View::Scrollback {
-            let printed = self.screen.print(&text);
-            self.pending.push_str(&printed);
-        } else {
-            self.pending.push_str(&format!("{MOUSE_OFF}{ALT_OFF}{}{ALT_ON}{MOUSE_ON}", text.replace('\n', "\r\n")));
+        if self.view == View::Fullscreen {
+            let rows = text.replace('\n', "\r\n");
+            return self.pending.push_str(&format!("{MOUSE_OFF}{ALT_OFF}{rows}{ALT_ON}{MOUSE_ON}"));
+        }
+        // In scrollback an open agent's chat has the screen: step off it to print, and back.
+        let away = self.chats.shown.is_some();
+        if away {
+            self.take_screen(false);
+        }
+        let printed = self.screen.print(&text);
+        self.pending.push_str(&printed);
+        if away {
+            self.take_screen(true);
+            self.painter.reset();
         }
     }
 
-    /// Full screen: PgUp and PgDn move half a screen, Ctrl+Home goes to the start, Ctrl+End to the end.
+    /// On a screen of its own: PgUp and PgDn move half a screen, Ctrl+Home goes to the start, Ctrl+End to the end.
     pub(super) fn scroll_key(&mut self, key: Key) -> bool {
-        let Some(frame) = self.frame.as_ref().filter(|_| self.view == View::Fullscreen) else { return false };
+        let Some(frame) = self.frame.as_ref().filter(|_| self.owns_screen()) else { return false };
         let half = (frame.avail / 2).max(1) as isize;
         match key.press {
             Press::PageUp => self.scroll_by(-half),
@@ -232,7 +243,7 @@ impl Tui {
 
     /// One mouse event at a place on the screen.
     pub fn mouse(&mut self, mouse: Mouse, at: Spot, session: &mut Session, link: &mut dyn Link, now: u64) {
-        if self.view == View::Scrollback && self.pager.is_none() {
+        if !self.owns_screen() && self.pager.is_none() {
             return;
         }
         self.sync(session, now);
@@ -247,17 +258,18 @@ impl Tui {
         }
     }
 
-    /// One click: open or close a result, place the cursor, pick a list row or an answer, or go to the end.
+    /// One click: open or close a result, place the cursor, pick a list row, an answer or a chat, or go to the end.
     fn click(&mut self, at: Spot, session: &mut Session, link: &mut dyn Link, now: u64) {
         let Some(frame) = self.frame.as_ref().filter(|_| self.pager.is_none()) else { return };
         let (top, serial) = (frame.top, frame.dock.serial);
         match hit_test(frame, at.row, at.col) {
             Some(Hit::Jump) => self.scroll.follow = true,
             // The clicked row stays where it is while the item under it grows or shrinks.
-            Some(Hit::Item(index)) if session.log.toggle(index) => self.scroll = Scroll { top, follow: false },
+            Some(Hit::Item(index)) if session.toggle(self.chats.shown, index) => self.scroll = Scroll { top, follow: false },
             Some(Hit::Input(cursor)) => self.place_cursor(cursor),
             Some(Hit::List(index)) => self.pick(index, session),
             Some(Hit::Answer(row)) => self.dialog_click((serial, row), session, link, now),
+            Some(Hit::Agent(chat)) => self.open_chat(chat, session),
             _ => {}
         }
     }

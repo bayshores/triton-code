@@ -36,6 +36,19 @@ pub(super) enum Role {
     Helper,
 }
 
+/// What the interface shows of an agent whose chat is open.
+#[derive(Clone, Copy, Debug)]
+pub struct Chat<'a> {
+    /// What it is called.
+    pub name: &'a str,
+    /// What it does now.
+    pub state: State,
+    /// The model and effort it works with.
+    pub pick: &'a Pick,
+    /// Its turn's tokens and context.
+    pub feed: &'a FeedState,
+}
+
 /// Why an agent's turn is to be stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Stop {
@@ -140,6 +153,25 @@ impl Session {
     /// An agent's own conversation.
     pub fn agent_log(&self, id: u64) -> Option<&Transcript> {
         self.agents.list.iter().find(|agent| agent.id == id).map(|agent| &agent.log)
+    }
+
+    /// What there is to show of an agent besides its conversation.
+    pub fn chat(&self, id: u64) -> Option<Chat<'_>> {
+        let agent = self.agents.list.iter().find(|agent| agent.id == id)?;
+        Some(Chat { name: &agent.name, state: self.state_of(agent), pick: &agent.pick, feed: &agent.feed })
+    }
+
+    /// Open or close the result of an item in a chat (none is the main one); false when it has none.
+    pub fn toggle(&mut self, chat: Option<u64>, index: usize) -> bool {
+        self.log_of(chat).toggle(index)
+    }
+
+    /// The conversation of a chat: the main one for none, or for an agent that is gone.
+    pub(super) fn log_of(&mut self, chat: Option<u64>) -> &mut Transcript {
+        match chat.and_then(|id| self.index_of(id)) {
+            Some(index) => &mut self.agents.list[index].log,
+            None => &mut self.log,
+        }
     }
 
     /// Group the steps of every conversation the way the view wants them.
@@ -267,6 +299,9 @@ impl Session {
     pub fn stop_agent(&mut self, link: &mut dyn Link, id: u64) -> bool {
         let Some(index) = self.index_of(id) else { return false };
         let agent = &mut self.agents.list[index];
+        if agent.run.is_none() && !agent.working && agent.thread.is_some() && agent.post.is_empty() {
+            return false;
+        }
         let waits = !std::mem::replace(&mut agent.held, true) && (agent.thread.is_none() || !agent.post.is_empty());
         if let Some(step) = agent.run.clone() {
             let stopped = self.halt_run(link, &step);
@@ -437,6 +472,8 @@ impl Session {
         let agent = &mut self.agents.list[index];
         let mut params = turn_start(thread, said, self.mode, &agent.pick.model, agent.pick.effort.as_deref());
         params["collaborationMode"]["mode"] = json!("default");
+        self.attach_skill(&mut params, said);
+        let agent = &mut self.agents.list[index];
         (agent.working, agent.feed.word) = (true, word);
         self.sent.insert(link.request("turn/start", params), sent);
     }

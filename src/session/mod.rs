@@ -30,6 +30,7 @@ use crate::theme::Tone;
 use crate::transcript::{BannerInfo, Collapse, Transcript};
 use crate::words::{Word, pick_word};
 
+pub use agents::Chat;
 pub use asks::Ask;
 
 /// Something the interface must do for the session.
@@ -47,8 +48,8 @@ pub enum Effect {
     Open(String),
     /// Run the engine's command that forgets the login of this MCP server, then call `logged_out`.
     Logout(String),
-    /// Show the conversation of this teammate, live.
-    Watch(String),
+    /// Open the chat of the agent with this number.
+    Watch(u64),
 }
 
 /// A skill the engine found.
@@ -303,14 +304,19 @@ impl Session {
         self.hand_over_reports(link, &thread);
         let effort = levels::sent(&self.model, self.effort.as_deref());
         let mut params = turn_start(&thread, text, self.mode, &self.model, effort);
+        self.attach_skill(&mut params, text);
+        self.plan_fresh = false;
+        self.sent.insert(link.request("turn/start", params), Sent::Other("The message"));
+        self.busy = true;
+    }
+
+    /// A message that starts with `$name` of an installed skill carries that skill along.
+    fn attach_skill(&self, params: &mut Value, text: &str) {
         let named = text.strip_prefix('$').and_then(|rest| rest.split_whitespace().next());
         if let Some(skill) = named.and_then(|name| self.skills.iter().find(|skill| skill.name == name)) {
             let input = json!({ "type": "skill", "name": skill.name, "path": skill.path });
             params["input"].as_array_mut().into_iter().for_each(|items| items.push(input.clone()));
         }
-        self.plan_fresh = false;
-        self.sent.insert(link.request("turn/start", params), Sent::Other("The message"));
-        self.busy = true;
     }
 
     /// Run the user's own command through the engine, so the model sees it and what it printed.

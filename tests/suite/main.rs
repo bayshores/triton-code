@@ -1,5 +1,7 @@
 //! All tests in one program, so the computer links once.
 
+mod agent_bar;
+mod agent_view;
 mod agents;
 mod ansi;
 mod approval;

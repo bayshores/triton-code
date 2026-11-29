@@ -2,6 +2,7 @@
 //! input area on the rows at the bottom. Also what a click lands on, and what a
 //! selection covers.
 
+use crate::agent_bar::Spread;
 use crate::ansi::{clip_styled, plain_columns, reverse_columns};
 use crate::dock::{Area, Dock, Spot};
 use crate::rows::Laid;
@@ -106,6 +107,8 @@ pub enum Hit {
     Answer(usize),
     /// The "back to the end" label.
     Jump,
+    /// A name in the row of agents; none is the main chat.
+    Agent(Option<u64>),
 }
 
 /// What is at screen row `row`, column `col`.
@@ -121,10 +124,18 @@ pub fn hit_test(frame: &Frame, row: usize, col: usize) -> Option<Hit> {
     if let Some(list) = dock.list.filter(|list| at >= list.top && at < list.top + list.count) {
         return Some(Hit::List(list.start + at - list.top));
     }
+    if let Some((_, spread)) = dock.bar.as_ref().filter(|(row, _)| *row == at) {
+        return name_hit(spread, col);
+    }
     if !dock.answers.is_empty() {
         return answer_hit(&dock.answers, at);
     }
     input_hit(&dock.input, at, col)
+}
+
+/// The name drawn at this column of the row of agents.
+fn name_hit(spread: &Spread, col: usize) -> Option<Hit> {
+    spread.iter().find(|tab| (tab.from..tab.to).contains(&col)).map(|tab| Hit::Agent(tab.id))
 }
 
 /// The answer drawn on this row of the input area.

@@ -2,6 +2,7 @@
 //! gateway. It draws the screen and asks for approvals; the open-source Codex
 //! engine, run as a child program, talks to the model and runs the tools.
 
+pub mod agent_bar;
 pub mod ansi;
 pub mod approval;
 pub mod args;

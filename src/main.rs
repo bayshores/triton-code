@@ -309,7 +309,7 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
     let mut out = std::io::stdout();
     let mut session = place.session(true);
     let (mut tui, mut ticked) = (Tui::new(&place.config.home, place.cwd, place.view()), Instant::now());
-    session.log.collapse = tui.collapse();
+    session.set_collapse(tui.collapse());
     session.open(&mut engine, env!("CARGO_PKG_VERSION"), flags.resume.as_deref(), flags.continue_last);
     loop {
         let first = inbox.recv_timeout(if session.working() { TICK } else { IDLE }).ok();
@@ -323,7 +323,7 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
         follow(place, &mut tui, &mut session);
         let farewell = place.carry_out(&mut session, &sender, &mut out);
         let text = if farewell.is_some() { tui.close(&session, &place.ctx()) } else { tui.draw(&session, &place.ctx(), terminal_size().1) };
-        raw.show(&text, farewell.is_none() && tui.view() == View::Fullscreen);
+        raw.show(&text, farewell.is_none() && tui.owns_screen());
         if let Some(farewell) = farewell {
             drop(raw);
             print!("{}{farewell}", if farewell.is_empty() { "" } else { "\n" });
@@ -332,13 +332,13 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
     }
 }
 
-/// What the session asks of the interface itself: another view, or a teammate to watch.
+/// What the session asks of the interface itself: another view, or an agent's chat.
 fn follow(place: &Place, tui: &mut Tui, session: &mut Session) {
     if session.effects.iter().any(|effect| matches!(effect, Effect::SetView(_))) {
         tui.set_view(place.view(), session);
     }
-    if let Some(Effect::Watch(name)) = session.effects.iter().find(|effect| matches!(effect, Effect::Watch(_))) {
-        tui.watch(name);
+    if let Some(Effect::Watch(id)) = session.effects.iter().find(|effect| matches!(effect, Effect::Watch(_))) {
+        tui.open_chat(Some(*id), session);
     }
 }
 

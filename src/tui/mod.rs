@@ -5,6 +5,7 @@
 //! above it. Scrollback prints the conversation into the terminal's own
 //! scrollback and keeps the input area under it.
 
+mod agents;
 mod ask;
 mod full;
 
@@ -26,6 +27,7 @@ use crate::screen::Painter;
 use crate::screen::Screen;
 use crate::session::Session;
 use crate::view::{Frame, Scroll};
+use agents::Chats;
 use ask::Dialog;
 
 /// A dialog takes no answer this long after it appears, and after any key that is
@@ -73,6 +75,8 @@ pub struct Tui {
     exit_at: Option<u64>,
     /// The dialog on screen.
     dialog: Option<Dialog>,
+    /// Which agent's chat is open, and the row they are chosen in.
+    chats: Chats,
     /// The screen's rows when it was last drawn, 0 before that.
     height: usize,
     busy_since: Option<u64>,
@@ -112,12 +116,13 @@ impl Tui {
         tui
     }
 
-    /// Follow the session: when a turn started, which dialog is open.
+    /// Follow the session: when a turn started, which agents there are, which dialog is open.
     fn sync(&mut self, session: &Session, now: u64) {
         if !session.busy && self.busy_since.is_some() {
             self.branch = git_branch(Path::new(&self.cwd));
         }
         self.busy_since = session.busy.then(|| self.busy_since.unwrap_or(now));
+        self.sync_agents(session, now);
         self.sync_dialog(session, now);
     }
 
@@ -142,7 +147,7 @@ impl Tui {
         let before = self.editor.text();
         if let Some(card) = session.asking().cloned() {
             self.dialog_key(&card, key, session, link, now);
-        } else if !self.panel_key(key, session) {
+        } else if !self.row_key(key, session) && !self.panel_key(key, session) && !self.enter_row(key, session) {
             self.edit_key(key, session, link, now);
         }
         if self.editor.text() != before {
@@ -245,14 +250,19 @@ impl Tui {
         }
         save_input(&self.home, &self.cwd, &text);
         self.scroll.follow = true;
-        session.line(link, &text);
+        self.send_line(session, link, &text);
     }
 
-    /// Ctrl+C: clear what is typed; else stop what works; else exit on the second press.
+    /// Ctrl+C: clear what is typed; else stop what works, in an agent's chat only that agent; else exit on
+    /// the second press.
     fn ctrl_c(&mut self, session: &mut Session, link: &mut dyn Link, now: u64) {
         if !self.editor.chars.is_empty() {
-            self.editor.set_text("");
-        } else if session.working() {
+            return self.editor.set_text("");
+        }
+        if self.stop_chat(session, link) {
+            return;
+        }
+        if self.chats.shown.is_none() && session.working() {
             session.stop(link);
         } else if within(self.exit_at, now, EXIT_MS) {
             session.quit();
@@ -261,10 +271,14 @@ impl Tui {
         }
     }
 
-    /// Escape: leave shell mode; stop what works; when idle, a second press clears what is typed.
+    /// Escape: leave shell mode; leave an agent's chat; stop what works; when idle, a second press clears
+    /// what is typed.
     fn escape(&mut self, session: &mut Session, link: &mut dyn Link, now: u64) {
         if self.editor.text() == "!" {
             return self.editor.set_text("");
+        }
+        if self.chats.shown.is_some() {
+            return self.open_chat(None, session);
         }
         if session.working() {
             session.stop(link);
@@ -280,8 +294,12 @@ impl Tui {
     /// The input area for the session as it is now.
     pub fn dock(&mut self, session: &Session, ctx: &Ctx) -> Dock {
         self.sync(session, ctx.now);
-        let (skills, files, queued) = (skill_items(session), self.file_offers(), session.waiting_lines());
-        let state = DockState { queued: &queued, skills: &skills, files: &files, ..self.state(session, ctx) };
+        let (skills, files, queued, agents) = (skill_items(session), self.file_offers(), session.waiting_lines(), session.agents());
+        let mut state = DockState { skills: &skills, files: &files, bar: self.bar(&agents), ..self.state(session, ctx) };
+        match self.chats.shown.and_then(|id| session.chat(id)) {
+            Some(chat) => state = self.in_chat(state, chat, ctx),
+            None => state.queued = &queued,
+        }
         let serial = self.dialog.as_ref().map_or(0, |dialog| dialog.serial);
         Dock { serial, ..build_dock(&state, ctx) }
     }
@@ -315,9 +333,7 @@ impl Tui {
             help: self.help,
             team: session.team_counts(),
             notice,
-            queued: &[],
-            skills: &[],
-            files: &[],
+            ..DockState::default()
         }
     }
 

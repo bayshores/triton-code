@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 use triton_code::protocol::Incoming;
 use triton_code::report::export_text;
-use triton_code::session::Session;
+use triton_code::session::{Session, Skill};
 use triton_code::team::{self, State};
 
 use crate::FakeLink;
@@ -339,4 +339,28 @@ fn words_for_a_helper_that_is_stopping_wait_for_its_turn_to_end() {
     assert_eq!(link.requests.len(), before, "the turn that is stopping gets nothing");
     ends(&mut session, &mut link, "h1", "interrupted");
     assert_eq!((since(&link, before), input(&link, before)), (vec!["turn/start"], ("h1", "wait, go on")));
+}
+
+#[test]
+fn stopping_an_agent_that_does_nothing_holds_nothing_back() {
+    let (mut session, mut link) = leading("agents-stop-idle");
+    start(&mut session, &mut link, "ada", "m1");
+    ends(&mut session, &mut link, "m1", "completed");
+    let id = id_of(&session, "ada");
+    assert!(!session.stop_agent(&mut link, id));
+    let before = link.requests.len();
+    send(&mut session, &mut link, "t1", 41, "ada", "one more");
+    assert_eq!(since(&link, before), ["thread/inject_items", "turn/start"]);
+    assert_eq!(delivered(&link, before).0, "m1");
+}
+
+#[test]
+fn a_skill_named_in_words_to_an_agent_goes_along() {
+    let (mut session, mut link) = reported("agents-skill");
+    session.skills.push(Skill { name: "tide-word".to_string(), about: String::new(), path: "/skills/tide-word/SKILL.md".to_string() });
+    let before = link.requests.len();
+    let id = id_of(&session, "code-explorer");
+    session.tell_agent(&mut link, id, "$tide-word what is it?");
+    let input = &link.requests[before].1["input"];
+    assert_eq!(input[1], json!({ "type": "skill", "name": "tide-word", "path": "/skills/tide-word/SKILL.md" }));
 }

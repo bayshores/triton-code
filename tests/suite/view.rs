@@ -15,7 +15,7 @@ fn laid(count: usize) -> Laid {
 
 fn dock() -> Dock {
     let spots = vec![Spot { row: 0, col: 2 }, Spot { row: 0, col: 3 }, Spot { row: 0, col: 4 }];
-    Dock { lines: lines(&["", "rule", "ψ ab", "rule", "status"]), row: 2, col: 4, list: None, input: (2, spots), answers: Vec::new(), serial: 0 }
+    Dock { lines: lines(&["", "rule", "ψ ab", "rule", "status"]), row: 2, col: 4, list: None, input: (2, spots), answers: Vec::new(), serial: 0, bar: None }
 }
 
 #[test]

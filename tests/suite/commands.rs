@@ -30,6 +30,7 @@ fn help_lists_each_command_with_its_hint_then_the_keys() {
     assert!(help.starts_with("/help            show the commands and the keys\n/model [name]    show or switch the model\n"));
     assert!(help.contains("\n!<command>       run a shell command here"));
     assert!(help.contains("\n/mcp             list, add or remove MCP servers: more tools for the agent\n/plugins         list, install or remove plugins"));
+    assert!(help.contains("↓ then enter     open a helper's or teammate's chat; esc goes back"), "{help}");
     assert!(help.ends_with("drag             select text and copy it (full screen)"));
 }
 

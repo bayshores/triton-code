@@ -51,8 +51,8 @@ const ENTRIES: [Entry; 26] = [
     ("hooks", "", "List the hooks of your plugins, and trust one so it runs"),
     ("agents", "", "List the helper agents your plugins bring"),
     ("agent", "<name> <task>", "Run a helper agent on one task; its report comes back here"),
-    ("team", "[name]", "List your teammates, or show one; /team stop <name> ends it"),
-    ("tell", "<name> <message>", "Write to a teammate"),
+    ("team", "[name]", "List your teammates, or open one's chat; /team stop <name> ends it"),
+    ("tell", "<name> <message>", "Write to a helper or a teammate"),
     ("resume", "[n]", "List saved conversations, or resume one"),
     ("compact", "", "Summarize the conversation to free up room"),
     ("status", "", "Show the model, the mode, the gateway and the folders"),
@@ -73,9 +73,10 @@ It is read at the start of every session, so keep it short: what the project is,
 test and run it, how the code is laid out, and the conventions that cannot be seen from the code itself. \
 Do not list every file and leave out general advice.";
 
-const KEYS: [&str; 6] = [
+const KEYS: [&str; 7] = [
     "!<command>       run a shell command here; the agent sees the output",
     "@<file>          name a file; Tab picks from the list",
+    "↓ then enter     open a helper's or teammate's chat; esc goes back",
     "ctrl+o           show everything in full: thinking, steps, results",
     "pgup / pgdn      scroll the conversation in full screen; the wheel works too",
     "click            open or close a step or a group (full screen)",
