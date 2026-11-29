@@ -70,7 +70,11 @@ impl Tui {
     }
 
     /// Take a screen of the program's own with the mouse, or give it back: for an agent's chat in scrollback.
+    /// A screen that is taken is empty, so what was painted on it before no longer counts.
     pub(super) fn take_screen(&mut self, take: bool) {
+        if take {
+            self.painter.reset();
+        }
         let codes = if take { format!("{ALT_ON}{MOUSE_ON}") } else { format!("{MOUSE_OFF}{SHOW_CURSOR}{ALT_OFF}") };
         self.pending.push_str(&codes);
     }
@@ -217,7 +221,6 @@ impl Tui {
         self.pending.push_str(&printed);
         if away {
             self.take_screen(true);
-            self.painter.reset();
         }
     }
 

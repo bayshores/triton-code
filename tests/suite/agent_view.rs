@@ -259,3 +259,20 @@ fn in_scrollback_an_agent_s_chat_takes_a_screen_of_its_own_with_the_mouse() {
     let closing = rig.tui.close(&rig.session, &crate::tui::ctx(rig.now));
     assert!(closing.contains("\u{1b}[?1049l"), "{closing:?}");
 }
+
+#[test]
+fn in_scrollback_a_chat_that_is_opened_again_is_drawn_in_full() {
+    let mut rig = rig_view("view-scrollback-again", View::Scrollback);
+    rig.teammate();
+    rig.screen();
+    rig.open_first();
+    let first = rig.screen().0;
+    rig.press(Press::Escape);
+    rig.screen();
+    rig.open_first();
+    let again = rig.screen().0;
+    // The terminal gives an empty screen each time, so every row is written again.
+    let rows = |written: &str| (written.matches("Task: read the tests").count(), written.matches("─ to ada ─").count(), written.matches('ψ').count());
+    assert_eq!(rows(&again), rows(&first), "{again:?}");
+    assert_eq!(rows(&again), (1, 1, 1), "{again:?}");
+}
