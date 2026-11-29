@@ -146,9 +146,10 @@ fn sandbox_policy(mode: Mode) -> Value {
     }
 }
 
-/// Send the user's text. The mode travels with every turn, because the engine
-/// keeps a turn's settings for the turns after it.
-pub fn turn_start(thread: &str, text: &str, mode: Mode, model: &str) -> Value {
+/// Send a message. The mode, the model and the effort travel with every turn,
+/// because the engine keeps a turn's settings for the turns after it. No effort
+/// is sent as none, which also takes back the effort of an earlier turn.
+pub fn turn_start(thread: &str, text: &str, mode: Mode, model: &str, effort: Option<&str>) -> Value {
     let kind = if engine_mode(mode).plan { "plan" } else { "default" };
     json!({
         "threadId": thread,
@@ -159,7 +160,7 @@ pub fn turn_start(thread: &str, text: &str, mode: Mode, model: &str) -> Value {
         "sandboxPolicy": sandbox_policy(mode),
         "collaborationMode": {
             "mode": kind,
-            "settings": { "model": model, "developer_instructions": null, "reasoning_effort": null },
+            "settings": { "model": model, "developer_instructions": null, "reasoning_effort": effort },
         },
     })
 }

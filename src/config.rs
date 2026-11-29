@@ -13,7 +13,7 @@ use crate::fault::Fault;
 pub const DEFAULT_BASE_URL: &str = "https://tritonai-api.ucsd.edu";
 
 /// The model used when nothing else names one.
-pub const DEFAULT_MODEL: &str = "api-glm-5.3";
+pub const DEFAULT_MODEL: &str = "api-deepseek-4.1-flash";
 
 /// The environment variable that holds the gateway key. Triton only checks that
 /// it is set; the engine reads it from the environment and it is never written.
@@ -33,6 +33,8 @@ pub struct Config {
     pub model: String,
     /// The mode to start in.
     pub mode: Mode,
+    /// The saved effort level; none when none was chosen.
+    pub effort: Option<String>,
 }
 
 /// Strip a trailing slash and refuse a base URL that carries /v1.
@@ -96,6 +98,7 @@ pub fn load_config(env: &Env, flags: &Flags) -> Result<Config, Fault> {
         base_url: normalize_base_url(env.get("TRITON_BASE_URL").unwrap_or(DEFAULT_BASE_URL))?,
         model: model.unwrap_or(DEFAULT_MODEL).to_string(),
         mode: flags.mode.or(saved_mode).unwrap_or(Mode::Auto),
+        effort: setting(&settings, "effort").map(str::to_string),
         home,
     })
 }

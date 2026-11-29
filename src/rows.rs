@@ -176,13 +176,20 @@ fn step_rows(step: &Step, ctx: &Ctx) -> Vec<String> {
     let all = ctx.verbose || step.open;
     let shown = Shown { cwd: ctx.cwd, home: ctx.home, room: ctx.room(name.len() + 3), all };
     let head = format!("{} {} {}", ctx.paint(tone, STEP_OPEN), ctx.paint(Tone::Bold, name), step_argument(step, &shown));
-    let mut body = change_rows(step, all, ctx);
+    let mut body = runs_on_rows(step, ctx);
+    body.extend(change_rows(step, all, ctx));
     let text_tone = if tone == Tone::Ok { Tone::Grey } else { tone };
     let under = Shown { room: ctx.room(2), ..shown };
     body.extend(state_lines(step, &under, ctx.now).iter().map(|line| ctx.paint(text_tone, line)));
     let last = body.len().saturating_sub(1);
     let side = |(index, row): (usize, String)| format!("{} {row}", ctx.paint(tone, if index == last { STEP_CLOSE } else { STEP_SIDE }));
     std::iter::once(head.trim_end().to_string()).chain(body.into_iter().enumerate().map(side)).collect()
+}
+
+/// What a helper agent runs on, as the first row under its step.
+fn runs_on_rows(step: &Step, ctx: &Ctx) -> Vec<String> {
+    let said = (!step.runs_on.is_empty()).then(|| ctx.paint(Tone::Grey, &clip_width(&step.runs_on, ctx.room(2))));
+    said.into_iter().collect()
 }
 
 /// Where a step stands, in words: refused, waiting, its result, stopped, or still running.

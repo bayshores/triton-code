@@ -337,6 +337,7 @@ impl Tui {
         let state = DockState {
             mode: session.mode,
             model: &session.model,
+            effort: crate::levels::sent(&session.model, session.effort.as_deref()).unwrap_or(""),
             branch: &self.branch,
             context: session.feed.context.filter(|(_, window)| *window > 0).map(|(used, window)| used * 100 / window),
             busy: session.busy,

@@ -140,6 +140,9 @@ fn an_agent_file_becomes_a_helper_with_its_instructions() {
     assert_eq!((helper.plugin.as_str(), helper.name.as_str(), helper.text.as_str()), ("feature-dev", "code-explorer", "You are an expert code analyst."));
     // What it is for stops where the examples start.
     assert_eq!(helper.about, "Deeply analyzes existing codebase features by tracing execution paths.");
+    assert_eq!((helper.model.as_deref(), helper.effort.as_deref()), (Some("sonnet"), None));
+    let chosen = read_helper("kit", "quick", "---\nmodel: api-glm-5.3-flash\neffort: low\n---\nBe quick.").expect("a helper");
+    assert_eq!((chosen.model.as_deref(), chosen.effort.as_deref()), (Some("api-glm-5.3-flash"), Some("low")));
     // The file's name is used when the header names nothing; a file without instructions is no helper.
     assert_eq!(read_helper("kit", "reviewer", "Review the change.").map(|helper| helper.name), Some("reviewer".to_string()));
     assert_eq!(read_helper("kit", "empty", "---\nname: empty\n---\n"), None);
@@ -152,8 +155,23 @@ fn the_plugin_folders_are_read_newest_version_only() {
     assert_eq!(names, ["commit-commands:clean_gone", "commit-commands:commit", "commit-commands:git:Sync", "feature-dev:commit", "feature-dev:help"]);
     assert_eq!(customs.commands[3].text, "Commit the feature.");
     assert!(customs.commands[1].root.ends_with("1.0.1") && Path::new(&customs.commands[1].root).is_dir());
-    assert_eq!(customs.helpers.iter().map(|helper| helper.name.as_str()).collect::<Vec<_>>(), ["code-explorer"]);
-    assert_eq!(load_customs(&temp_dir("custom-none")), Customs::default());
+    assert_eq!(customs.helpers.iter().map(|helper| helper.name.as_str()).collect::<Vec<_>>(), ["general", "code-explorer"]);
+    // With no plugin there is only the built-in helper.
+    let bare = load_customs(&temp_dir("custom-none"));
+    assert_eq!((bare.commands.len(), bare.call_names()), (0, vec!["general".to_string()]));
+}
+
+#[test]
+fn the_built_in_helper_general_is_always_there_and_keeps_its_name() {
+    let mut customs = load_customs(&home("custom-general"));
+    let general = customs.helper("General").expect("a helper").clone();
+    assert_eq!((general.plugin.as_str(), general.about.as_str()), ("", "Does any task."));
+    assert!(general.text.starts_with("You are a general-purpose helper agent."), "{}", general.text);
+    // A plugin's helper of the same name is reached by its long name.
+    customs.helpers.push(read_helper("other-kit", "general", "Do things.").expect("a helper"));
+    assert_eq!(customs.helper("general").map(|helper| helper.plugin.as_str()), Ok(""));
+    assert_eq!(customs.helper("other-kit:general").map(|helper| helper.plugin.as_str()), Ok("other-kit"));
+    assert_eq!(customs.call_names(), ["general", "code-explorer", "other-kit:general"]);
 }
 
 #[test]
@@ -196,19 +214,27 @@ fn a_helper_is_found_by_its_name_or_by_plugin_and_name() {
     customs.helpers.push(twin);
     let both = "More than one plugin has a helper agent named code-explorer. Use feature-dev:code-explorer or other-kit:code-explorer.";
     assert_eq!(customs.helper("code-explorer").map(|helper| helper.name.clone()), Err(both.to_string()));
-    assert_eq!(customs.call_names(), ["feature-dev:code-explorer", "other-kit:code-explorer"]);
+    assert_eq!(customs.call_names(), ["general", "feature-dev:code-explorer", "other-kit:code-explorer"]);
 }
 
 #[test]
-fn the_helpers_are_listed_with_what_each_is_for_and_how_to_run_one() {
-    let customs = load_customs(&home("custom-agents"));
+fn the_helpers_are_listed_with_what_each_is_for_what_it_runs_on_and_how_to_run_one() {
+    let mut customs = load_customs(&home("custom-agents"));
+    customs.helpers.push(read_helper("kit", "quick", "---\nmodel: api-glm-5.3-flash\neffort: low\n---\nBe quick.").expect("a helper"));
     let expected = "Helper agents
+  general (built in)
+      Does any task.
+      runs on api-deepseek-4.1-flash, effort high
   code-explorer (plugin feature-dev)
       Deeply analyzes existing codebase features by tracing execution paths.
+      runs on api-deepseek-4.1-flash, effort high
+  quick (plugin kit)
+      Be quick.
+      runs on api-glm-5.3-flash, effort low
 Run one: /agent <name> <task>
-A helper agent does one task in a conversation of its own and reports back. The agent can start one itself.";
-    assert_eq!(customs.agents_text(), expected);
-    assert_eq!(Customs::default().agents_text(), "No helper agents. Plugins bring them: /plugins");
+A helper agent does one task in a conversation of its own and reports back. The agent can start one itself, \
+also on another model: ask for it in words.";
+    assert_eq!(customs.agents_text("api-deepseek-4.1-flash", Some("high")), expected);
 }
 
 fn sent_text(link: &FakeLink) -> (&str, &str) {

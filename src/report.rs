@@ -23,6 +23,8 @@ fn table(rows: &[(&str, String)]) -> String {
 pub struct Status<'a> {
     /// The gateway model.
     pub model: &'a str,
+    /// The chosen effort level, in words.
+    pub effort: &'a str,
     /// The mode's word.
     pub mode: &'a str,
     /// The gateway's address.
@@ -59,6 +61,7 @@ pub fn engine_note(version: &str) -> Option<String> {
 pub fn status_text(status: &Status) -> String {
     table(&[
         ("model", status.model.to_string()),
+        ("effort", status.effort.to_string()),
         ("mode", status.mode.to_string()),
         ("gateway", status.base_url.to_string()),
         ("folder", status.cwd.to_string()),
@@ -90,6 +93,7 @@ pub fn config_text(home: &Path, settings: &Settings) -> String {
     let words = if words.is_empty() { "(not saved; the sea words are used)".to_string() } else { words.join(", ") };
     let rows = [
         ("model", format!("{}   change: /model <name>", saved("model", "the start-up default is used"))),
+        ("effort", format!("{}   change: /effort low | high | default", saved("effort", "none is sent"))),
         ("mode", format!("{}   change: /mode <mode>", saved("mode", "auto is used"))),
         ("tui", format!("{}   change: /tui fullscreen | default", saved("tui", "fullscreen is used"))),
         ("workingWords", format!("{words}   change: edit the file")),

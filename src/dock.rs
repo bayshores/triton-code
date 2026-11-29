@@ -22,6 +22,8 @@ pub struct DockState<'a> {
     pub mode: Mode,
     /// The gateway model.
     pub model: &'a str,
+    /// The effort level that is sent with a message, "" when none is.
+    pub effort: &'a str,
     /// The git branch, "" when there is none.
     pub branch: &'a str,
     /// How full the conversation is, in percent, once known.
@@ -213,7 +215,8 @@ fn below_rows(state: &DockState, room: usize, ctx: &Ctx) -> Vec<String> {
         return help_rows(room, ctx);
     }
     let context = state.context.map(|percent| format!("{percent}% context")).unwrap_or_default();
-    let facts: Vec<&str> = [state.model, state.branch, &context].into_iter().filter(|fact| !fact.is_empty()).collect();
+    let effort = if state.effort.is_empty() { String::new() } else { format!("effort {}", state.effort) };
+    let facts: Vec<&str> = [state.model, &effort, state.branch, &context].into_iter().filter(|fact| !fact.is_empty()).collect();
     let status = ctx.theme.paint(Tone::Grey, &clip_width(&format!("  {}", facts.join(" · ")), room));
     vec![status, mode_row(state, room, ctx)]
 }

@@ -24,6 +24,7 @@ pub mod hints;
 pub mod hooks;
 pub mod inputlog;
 pub mod keys;
+pub mod levels;
 pub mod look;
 pub mod markdown;
 pub mod models;

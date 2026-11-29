@@ -26,6 +26,7 @@ mod hooks;
 mod house;
 mod inputlog;
 mod keys;
+mod levels;
 mod login;
 mod markdown;
 mod models;

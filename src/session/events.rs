@@ -68,7 +68,7 @@ impl Session {
                 self.release(link);
             }
             Sent::Skills => self.skills = skills_from(result),
-            Sent::Extend(_) | Sent::Helper { .. } | Sent::Other(_) => {}
+            Sent::Extend(_) | Sent::Helper { .. } | Sent::Reports | Sent::Other(_) => {}
         }
     }
 
@@ -76,6 +76,8 @@ impl Session {
     fn refused_request(&mut self, link: &mut dyn Link, sent: Sent, reason: &str) {
         match sent {
             Sent::Skills | Sent::Extend(_) | Sent::Helper { .. } => {}
+            // The message that follows them still runs.
+            Sent::Reports => self.fail("Adding the helper agent's report", reason),
             Sent::Open { resumed: true } => {
                 self.fail("Resuming the conversation", reason);
                 self.note("A fresh conversation is started instead.");

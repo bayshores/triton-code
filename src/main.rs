@@ -155,7 +155,8 @@ fn one_shot(place: &Place, prompt: &str, mode: Mode) -> Result<i32, Fault> {
     let mut engine = place.engine(&sender)?;
     let mut out = std::io::stdout();
     let word = pick_word(&own_words(), f64::from(now_ms() as u32 % 1_000) / 1_000.0).done.clone();
-    let mut shot = OneShot::begin(&mut engine, place.cwd, prompt, mode, &place.config.model, &word);
+    let config = &place.config;
+    let mut shot = OneShot::begin(&mut engine, place.cwd, prompt, mode, &config.model, config.effort.as_deref(), &word);
     for event in inbox {
         let Event::Engine(incoming) = event else { continue };
         if let Step::Done(code) = shot.handle(&mut engine, incoming, &place.ctx(), &mut out) {

@@ -16,7 +16,7 @@ use crate::{FakeLink, recorded, temp_dir};
 const CTX: Ctx = Ctx { theme: PLAIN, width: 90, cwd: Some("/work"), home: "/home/x", verbose: false, now: 0, utc_offset: 0 };
 
 pub(crate) fn setup(name: &str, mode: Mode, live: bool) -> Setup {
-    let config = Config { home: temp_dir(name), base_url: "https://gateway.test".to_string(), model: "api-glm-5.3".to_string(), mode };
+    let config = Config { home: temp_dir(name), base_url: "https://gateway.test".to_string(), model: "api-glm-5.3".to_string(), mode, effort: None };
     Setup { config, cwd: "/work".to_string(), home: "/home/x".to_string(), utc_offset: 0, words: own_words(), live, collapse: Collapse::Looks }
 }
 
@@ -335,6 +335,57 @@ fn the_model_is_switched_for_the_next_message_and_the_bare_command_asks_for_the_
     session.line(&mut link, "/model api-glm-5.3-flash");
     session.line(&mut link, "hi");
     assert_eq!(link.requests.last().expect("a request").1["model"], "api-glm-5.3-flash");
+}
+
+fn effort_sent(link: &FakeLink) -> &Value {
+    &link.requests.last().expect("a request").1["collaborationMode"]["settings"]["reasoning_effort"]
+}
+
+fn saved_effort(session: &Session) -> Value {
+    let home = session.engine_folder().parent().expect("the home").to_path_buf();
+    triton_code::config::read_settings(&home).get("effort").cloned().unwrap_or(Value::Null)
+}
+
+#[test]
+fn the_effort_is_shown_set_saved_and_sent_with_each_message_after() {
+    let (mut session, mut link) = open("session-effort", Mode::Supervised);
+    session.line(&mut link, "/effort");
+    let text = said(&session);
+    assert!(text.contains("effort: default (none is sent)") && text.contains("api-glm-5.3 takes: low, high."), "{text}");
+    session.line(&mut link, "/effort low");
+    assert!(said(&session).contains("└ effort: low"), "{}", said(&session));
+    assert_eq!(saved_effort(&session), "low");
+    session.line(&mut link, "go");
+    assert_eq!(effort_sent(&link), "low");
+    // During a turn it counts from the next message.
+    session.line(&mut link, "/effort HIGH");
+    assert!(said(&session).contains("effort: high (from the next message)"), "{}", said(&session));
+    notice(&mut session, &mut link, "turn/completed", json!({ "turn": { "id": "u1", "status": "completed" } }));
+    session.line(&mut link, "again");
+    assert_eq!(effort_sent(&link), "high");
+    notice(&mut session, &mut link, "turn/completed", json!({ "turn": { "id": "u2", "status": "completed" } }));
+    session.line(&mut link, "/effort default");
+    assert!(said(&session).contains("└ effort: default (none is sent)"), "{}", said(&session));
+    session.line(&mut link, "more");
+    assert_eq!((saved_effort(&session), effort_sent(&link)), (Value::Null, &Value::Null));
+}
+
+#[test]
+fn a_level_the_model_does_not_take_is_refused_and_a_saved_one_is_not_sent_to_it() {
+    let (mut session, mut link) = open("session-effort-no", Mode::Supervised);
+    session.line(&mut link, "/effort max");
+    assert!(said(&session).contains("└ api-glm-5.3 takes: low, high. Change it: /effort low | high | default"), "{}", said(&session));
+    assert_eq!(session.effort, None);
+    session.line(&mut link, "/effort low");
+    session.line(&mut link, "/model api-muse-glimmer-30b");
+    let text = said(&session);
+    assert!(text.contains("model: api-muse-glimmer-30b") && text.contains("effort: low, saved but not sent: api-muse-glimmer-30b does not take it"), "{text}");
+    session.line(&mut link, "/effort high");
+    assert!(said(&session).contains("└ api-muse-glimmer-30b takes no effort level."), "{}", said(&session));
+    session.line(&mut link, "hi");
+    assert_eq!((session.effort.as_deref(), effort_sent(&link)), (Some("low"), &Value::Null));
+    session.line(&mut link, "/status");
+    assert!(said(&session).contains("effort:       low, saved but not sent"), "{}", said(&session));
 }
 
 #[test]

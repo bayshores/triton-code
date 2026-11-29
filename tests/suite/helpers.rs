@@ -107,14 +107,43 @@ fn its_report_is_shown_and_goes_to_the_agent_with_the_next_message() {
     assert!(said(&session).contains("done, 0 steps"), "{}", said(&session));
     session.line(&mut link, "thanks");
     let (method, params) = last(&link);
-    let sent = params["input"][0]["text"].as_str().unwrap_or_default();
-    assert_eq!((method, &params["threadId"]), ("turn/start", &json!("t1")));
-    let expected = "The user ran the helper agent code-explorer with the task: map the code\nIts report:\nThe code has 3 parts.\n\nthanks";
-    assert_eq!(sent, expected);
+    // The message is only what the user typed; the report goes just before it, as a tool's result.
+    assert_eq!((method, &params["threadId"], &params["input"][0]["text"]), ("turn/start", &json!("t1"), &json!("thanks")));
+    let (method, params) = &link.requests[link.requests.len() - 2];
+    assert_eq!((method.as_str(), &params["threadId"]), ("thread/inject_items", &json!("t1")));
+    let (call, result) = (&params["items"][0], &params["items"][1]);
+    assert_eq!((&call["type"], &call["name"], &result["type"]), (&json!("function_call"), &json!("run_agent"), &json!("function_call_output")));
+    let arguments: Value = serde_json::from_str(call["arguments"].as_str().unwrap_or_default()).expect("arguments");
+    assert_eq!(arguments, json!({ "agent": "code-explorer", "task": "map the code" }));
+    assert_eq!(result["output"], "The user ran the helper agent code-explorer. Its report:\nThe code has 3 parts.");
+    let id = call["call_id"].as_str().unwrap_or_default();
+    assert!(call["call_id"] == result["call_id"] && !id.is_empty() && id.len() <= 64, "{id}");
     // Once only.
     ends(&mut session, &mut link, "t1", "completed");
     session.line(&mut link, "more");
-    assert_eq!(last(&link).1["input"][0]["text"], "more");
+    assert_eq!(injected(&link), 1);
+}
+
+fn injected(link: &FakeLink) -> usize {
+    methods(link).iter().filter(|method| **method == "thread/inject_items").count()
+}
+
+#[test]
+fn each_report_has_an_id_of_its_own_and_one_the_engine_refuses_is_said() {
+    let (mut session, mut link) = running("helpers-two-reports");
+    ends(&mut session, &mut link, "h1", "completed");
+    session.line(&mut link, "/agent general count");
+    let asked = link.requests.len() as u64;
+    answer(&mut session, &mut link, asked, json!({ "thread": { "id": "h2" } }));
+    ends(&mut session, &mut link, "h2", "completed");
+    session.line(&mut link, "thanks");
+    let sent = link.requests.len() as u64;
+    let items = &link.requests[link.requests.len() - 2].1["items"];
+    assert_eq!(items.as_array().map(Vec::len), Some(4));
+    assert!(items[0]["call_id"] != items[2]["call_id"], "{items}");
+    // The message's own turn goes on.
+    session.incoming(&mut link, Incoming::Answer { id: sent - 1, outcome: Err("no items".to_string()) });
+    assert!(session.busy && said(&session).contains("Adding the helper agent's report failed"), "{}", said(&session));
 }
 
 #[test]
@@ -125,7 +154,7 @@ fn escape_stops_a_helper_and_nothing_is_handed_over() {
     ends(&mut session, &mut link, "h1", "interrupted");
     assert!(!session.busy && said(&session).contains("└ stopped"), "{}", said(&session));
     session.line(&mut link, "next");
-    assert_eq!(last(&link).1["input"][0]["text"], "next");
+    assert_eq!((&last(&link).1["input"][0]["text"], injected(&link)), (&json!("next"), 0));
 }
 
 #[test]
@@ -152,16 +181,21 @@ fn a_helper_that_fails_says_why() {
 }
 
 #[test]
-fn the_conversation_gets_a_tool_that_starts_helpers_when_there_are_helpers() {
+fn the_conversation_gets_a_tool_that_starts_helpers_with_a_choice_of_model_and_effort() {
     let (_, link) = open_with_plugins("helpers-tool", Mode::Supervised);
     let tool = &link.requests[1].1["dynamicTools"][0];
     assert_eq!((&tool["type"], &tool["name"]), (&json!("function"), &json!("run_agent")));
-    assert_eq!(tool["inputSchema"]["properties"]["agent"]["enum"], json!(["code-explorer"]));
+    let fields = &tool["inputSchema"]["properties"];
+    assert_eq!(fields["agent"]["enum"], json!(["general", "code-explorer"]));
+    assert_eq!(fields["model"]["enum"], json!(["api-deepseek-4.1-flash", "api-glm-5.3-flash", "api-muse-glimmer-30b"]));
+    assert_eq!(fields["effort"]["enum"], json!(["low", "high"]));
     assert_eq!(tool["inputSchema"]["required"], json!(["agent", "task"]));
     let about = tool["description"].as_str().unwrap_or_default();
-    assert!(about.contains("code-explorer: Deeply analyzes existing codebase features"), "{about}");
-    let (_, link) = open("helpers-no-tool", Mode::Supervised);
-    assert!(link.requests[1].1.get("dynamicTools").is_none());
+    assert!(about.contains("code-explorer: Deeply analyzes existing codebase features") && about.contains("general: Does any task."), "{about}");
+    assert!(about.ends_with("api-muse-glimmer-30b, called Muse (none)."), "{about}");
+    // The built-in helper is there without any plugin.
+    let (_, link) = open("helpers-built-in", Mode::Supervised);
+    assert_eq!(link.requests[1].1["dynamicTools"][0]["inputSchema"]["properties"]["agent"]["enum"], json!(["general"]));
 }
 
 #[test]
@@ -170,8 +204,14 @@ fn the_agent_starts_a_helper_and_gets_its_report_as_the_tool_s_answer() {
     let given = json!({ "agent": "code-explorer", "task": "count the files" });
     called(&mut session, &mut link, 9, "c1", given.clone());
     assert_eq!(last(&link).0, "thread/start");
+    // The agent's task goes into the helper's instructions: it is never sent as the user's words.
+    let instructions = last(&link).1["developerInstructions"].as_str().unwrap_or_default().to_string();
+    assert!(instructions.ends_with("You are an expert code analyst.\n\nYour task:\ncount the files"), "{instructions}");
     answer(&mut session, &mut link, 4, json!({ "thread": { "id": "h1" } }));
-    assert_eq!((last(&link).0, &last(&link).1["input"][0]["text"]), ("turn/start", &json!("count the files")));
+    assert_eq!(
+        (last(&link).0, &last(&link).1["input"]),
+        ("turn/start", &json!([{ "type": "text", "text": "Do the task in your instructions.", "text_elements": [] }]))
+    );
     says(&mut session, &mut link, "h1", "7 files.");
     ends(&mut session, &mut link, "h1", "completed");
     assert_eq!(link.replies.last(), Some(&(json!(9), answer_of("7 files.", true))));
@@ -185,7 +225,7 @@ fn the_agent_starts_a_helper_and_gets_its_report_as_the_tool_s_answer() {
     // The agent has the report already: nothing is added to the next message.
     ends(&mut session, &mut link, "t1", "completed");
     session.line(&mut link, "ok");
-    assert_eq!(last(&link).1["input"][0]["text"], "ok");
+    assert_eq!((&last(&link).1["input"][0]["text"], injected(&link)), (&json!("ok"), 0));
 }
 
 #[test]
@@ -196,13 +236,65 @@ fn a_call_that_names_no_helper_is_answered_at_once() {
     let (id, reply) = link.replies.last().expect("a reply");
     assert_eq!((id, &reply["success"]), (&json!(9), &json!(false)));
     let why = reply["contentItems"][0]["text"].as_str().unwrap_or_default();
-    assert!(why.contains("No helper agent is named nobody") && why.contains("The helper agents are: code-explorer."), "{why}");
+    assert!(why.contains("No helper agent is named nobody") && why.contains("The helper agents are: general, code-explorer."), "{why}");
     called(&mut session, &mut link, 10, "c2", json!({ "agent": "code-explorer", "task": " " }));
     assert_eq!(link.replies.last().map(|(id, reply)| (id, &reply["success"])), Some((&json!(10), &json!(false))));
     let params = json!({ "threadId": "t1", "turnId": "u1", "callId": "c3", "tool": "other", "arguments": {} });
     session.incoming(&mut link, Incoming::Ask { id: json!(11), method: "item/tool/call".to_string(), params });
     assert_eq!(link.replies.last(), Some(&(json!(11), answer_of("Triton Code has no tool named other.", false))));
     assert_eq!(link.requests.len(), sent);
+}
+
+fn runs_on(link: &FakeLink) -> (&str, &Value, &Value) {
+    let (method, params) = last(link);
+    (method, &params["model"], &params["collaborationMode"]["settings"]["reasoning_effort"])
+}
+
+#[test]
+fn the_agent_chooses_a_helper_s_model_and_effort_and_both_are_shown() {
+    let (mut session, mut link) = in_a_turn("helpers-chosen");
+    let given = json!({ "agent": "general", "task": "count", "model": "api-glm-5.3-flash", "effort": "low" });
+    called(&mut session, &mut link, 9, "c1", given.clone());
+    answer(&mut session, &mut link, 4, json!({ "thread": { "id": "h1" } }));
+    assert_eq!(runs_on(&link), ("turn/start", &json!("api-glm-5.3-flash"), &json!("low")));
+    assert_eq!(link.requests.last().map(|(_, params)| &params["collaborationMode"]["settings"]["model"]), Some(&json!("api-glm-5.3-flash")));
+    assert!(said(&session).contains("┌ Agent general: count\n│ api-glm-5.3-flash, effort low"), "{}", said(&session));
+    says(&mut session, &mut link, "h1", "7.");
+    ends(&mut session, &mut link, "h1", "completed");
+    let item = json!({ "type": "dynamicToolCall", "id": "c1", "tool": "run_agent", "arguments": given, "status": "completed",
+                       "contentItems": [{ "type": "inputText", "text": "7." }], "success": true });
+    notice(&mut session, &mut link, "item/completed", json!({ "threadId": "t1", "turnId": "u1", "item": item }));
+    assert!(said(&session).contains("│ api-glm-5.3-flash, effort low\n└ 7."), "{}", said(&session));
+}
+
+#[test]
+fn a_helper_without_a_choice_works_like_the_conversation() {
+    let (mut session, mut link) = in_a_turn("helpers-same");
+    session.line(&mut link, "/effort high");
+    // The plugin's file says "model: sonnet", which the gateway has no name for.
+    called(&mut session, &mut link, 9, "c1", json!({ "agent": "code-explorer", "task": "count" }));
+    answer(&mut session, &mut link, 4, json!({ "thread": { "id": "h1" } }));
+    assert_eq!(runs_on(&link), ("turn/start", &json!("api-glm-5.3"), &json!("high")));
+}
+
+#[test]
+fn a_helper_the_user_starts_shows_what_it_runs_on() {
+    let (session, link) = running("helpers-user-runs");
+    assert_eq!(runs_on(&link), ("turn/start", &json!("api-glm-5.3"), &json!(null)));
+    assert!(said(&session).contains("┌ Agent code-explorer: map the code\n│ api-glm-5.3\n"), "{}", said(&session));
+}
+
+#[test]
+fn a_model_or_effort_that_cannot_be_used_is_answered_at_once() {
+    let (mut session, mut link) = in_a_turn("helpers-wrong-model");
+    let sent = link.requests.len();
+    let muse = json!({ "agent": "general", "task": "count", "model": "api-muse-glimmer-30b", "effort": "low" });
+    called(&mut session, &mut link, 9, "c1", muse);
+    let why = answer_of("api-muse-glimmer-30b takes no effort level: leave effort out.", false);
+    assert_eq!(link.replies.last(), Some(&(json!(9), why)));
+    called(&mut session, &mut link, 10, "c2", json!({ "agent": "general", "task": "count", "model": "sonnet" }));
+    let (id, reply) = link.replies.last().expect("a reply");
+    assert_eq!((id, &reply["success"], link.requests.len()), (&json!(10), &json!(false), sent));
 }
 
 #[test]

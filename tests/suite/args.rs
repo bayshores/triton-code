@@ -44,4 +44,5 @@ fn plain_is_a_flag_without_a_value() {
 #[test]
 fn the_help_lists_every_mode() {
     assert!(usage_text().contains("supervised | edits | auto | full | plan"));
+    assert!(usage_text().contains("gateway model (default: api-deepseek-4.1-flash)"));
 }

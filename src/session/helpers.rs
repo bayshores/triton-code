@@ -1,13 +1,14 @@
-//! Helper agents, carried out. A helper is an agent a plugin brings: it does
-//! one task in a conversation of its own, in the same engine, and its last
-//! answer is its report. The user starts one with `/agent`; the agent starts
-//! one with the tool `run_agent`, which Triton Code answers itself.
+//! Helper agents, carried out. A helper (the built-in one, or one a plugin
+//! brings) does one task in a conversation of its own, in the same engine, and
+//! its last answer is its report. The user starts one with `/agent`; the agent
+//! starts one with the tool `run_agent`, which Triton Code answers itself.
 
 use serde_json::{Value, json};
 
 use super::{INSTRUCTIONS, Sent, Session};
 use crate::custom::Helper;
 use crate::feed::changes;
+use crate::levels::{self, LEVELS, Pick, Wish, helper_models, models_line};
 use crate::outcome::count;
 use crate::paths::clip_end;
 use crate::protocol::{Link, refusal, thread_start, turn_start};
@@ -27,6 +28,8 @@ as this tool's result. It does not see this conversation: put everything it need
 const REPORT_LIMIT: usize = 20_000;
 /// Shown on a helper that waits for a free place.
 const WAITS: &str = "waits until another helper agent is done";
+/// The first message of a helper the agent started: its task is in its instructions.
+const GIVEN: &str = "Do the task in your instructions.";
 /// Said once when the engine does not take the tool.
 const NO_TOOL: &str = "The engine did not take the tool that lets the agent start helper agents itself. /agent <name> <task> still works.";
 
@@ -39,6 +42,8 @@ pub(crate) struct Run {
     task: String,
     /// Its instructions.
     text: String,
+    /// The model and effort it works with.
+    pick: Pick,
     /// The engine's request this run answers; none when the user started it.
     call: Option<Value>,
     thread: Option<String>,
@@ -61,8 +66,8 @@ pub(crate) struct Run {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Helping {
     pub(crate) runs: Vec<Run>,
-    /// Reports of helpers the user ran, for the agent's next message.
-    reports: Vec<String>,
+    /// Reports of helpers the user ran, to be added to the conversation before the next message.
+    reports: Vec<Value>,
     /// Conversations of helpers that are done; what the engine still says about them is ignored.
     gone: Vec<String>,
     /// A helper the user started keeps the session busy.
@@ -107,12 +112,54 @@ fn is_step(item: &Value) -> bool {
     matches!(text(item, "type"), "commandExecution" | "fileChange" | "mcpToolCall" | "webSearch")
 }
 
-fn new_run(step: &str, helper: &Helper, task: &str, call: Option<Value>) -> Run {
+/// A report as a call of the tool and its result: none of it counts as the user's words.
+fn report_items(call: &str, run: &Run, report: &str) -> [Value; 2] {
+    let arguments = json!({ "agent": run.name, "task": run.task }).to_string();
+    let output = format!("The user ran the helper agent {}. Its report:\n{}", run.name, clip_end(report, REPORT_LIMIT));
+    [
+        json!({ "type": "function_call", "name": TOOL, "call_id": call, "arguments": arguments }),
+        json!({ "type": "function_call_output", "call_id": call, "output": output }),
+    ]
+}
+
+/// What the tool is given: the helper's name and task, and, when asked for, its model and effort.
+fn tool_schema(names: &[String]) -> Value {
+    let model_about = "The helper's model. Leave out unless the user asks for one; it then uses yours.";
+    json!({
+        "type": "object",
+        "properties": {
+            "agent": { "type": "string", "enum": names, "description": "The helper agent's name." },
+            "task": { "type": "string", "description": "What it is to do, with everything it needs to know." },
+            "model": { "type": "string", "enum": helper_models(), "description": model_about },
+            "effort": { "type": "string", "enum": LEVELS, "description": "How long the helper thinks. Leave out unless the user asks for one." },
+        },
+        "required": ["agent", "task"],
+        "additionalProperties": false,
+    })
+}
+
+impl Run {
+    /// The instructions of its conversation. A task the agent wrote goes in
+    /// here: sent as a message, the engine's reviewer in auto mode would take
+    /// it for the user's own words.
+    fn instructions(&self) -> String {
+        let own = format!("{INSTRUCTIONS}\n\n{}", self.text);
+        if self.call.is_none() { own } else { format!("{own}\n\nYour task:\n{}", self.task) }
+    }
+
+    /// Its first message: the task the user typed, or a fixed line that points at its instructions.
+    fn first_message(&self) -> &str {
+        if self.call.is_none() { &self.task } else { GIVEN }
+    }
+}
+
+fn new_run(step: &str, helper: &Helper, task: &str, pick: Pick, call: Option<Value>) -> Run {
     Run {
         step: step.to_string(),
         name: helper.name.clone(),
         task: task.to_string(),
         text: helper.text.clone(),
+        pick,
         call,
         thread: None,
         turn: None,
@@ -128,9 +175,9 @@ fn new_run(step: &str, helper: &Helper, task: &str, call: Option<Value>) -> Run 
 }
 
 impl Session {
-    /// /agents: the helper agents the plugins bring.
+    /// /agents: the helper agents, and what each would run on.
     pub(crate) fn agents_command(&mut self) {
-        let text = self.customs.agents_text();
+        let text = self.customs.agents_text(&self.model, self.effort.as_deref());
         self.say(&text);
     }
 
@@ -152,30 +199,24 @@ impl Session {
         };
         self.help.count += 1;
         let step = format!("helper-{}", self.help.count);
-        self.log.call(Step::new(&step, Act::Agent { name: helper.name.clone() }, task));
-        self.help.runs.push(new_run(&step, &helper, task, None));
+        let chosen = levels::unasked(helper.wish(), &self.model, self.effort.as_deref());
+        let mut shown = Step::new(&step, Act::Agent { name: helper.name.clone() }, task);
+        shown.runs_on = chosen.words();
+        self.log.call(shown);
+        self.help.runs.push(new_run(&step, &helper, task, chosen, None));
         (self.busy, self.help.own) = (true, true);
         self.pump(link);
     }
 
-    /// The tool the conversation is given so the agent can start helpers; none when there are no helpers.
+    /// The tool the conversation is given so the agent can start helpers; none before the helpers are read.
     pub(crate) fn helper_tool(&self) -> Option<Value> {
         let names = self.customs.call_names();
         if names.is_empty() {
             return None;
         }
         let about: Vec<String> = names.iter().zip(&self.customs.helpers).map(|(name, helper)| format!("{name}: {}", helper.about)).collect();
-        let schema = json!({
-            "type": "object",
-            "properties": {
-                "agent": { "type": "string", "enum": names, "description": "The helper agent's name." },
-                "task": { "type": "string", "description": "What it is to do, with everything it needs to know." },
-            },
-            "required": ["agent", "task"],
-            "additionalProperties": false,
-        });
-        let description = format!("{TOOL_ABOUT}\nThe helper agents:\n{}", about.join("\n"));
-        Some(json!({ "type": "function", "name": TOOL, "description": description, "inputSchema": schema }))
+        let description = format!("{TOOL_ABOUT}\nThe helper agents:\n{}\n{}", about.join("\n"), models_line());
+        Some(json!({ "type": "function", "name": TOOL, "description": description, "inputSchema": tool_schema(&names) }))
     }
 
     /// The engine did not open a conversation that was asked for with the tool: ask again without it.
@@ -205,23 +246,33 @@ impl Session {
 
     /// The agent called the tool: start the helper it names, or say why not.
     fn tool_called(&mut self, link: &mut dyn Link, id: Value, params: &Value) {
-        let (given, tool) = (&params["arguments"], text(params, "tool"));
-        let (name, task) = (text(given, "agent"), text(given, "task").trim());
+        let tool = text(params, "tool");
         if tool != TOOL {
             return link.reply(&id, tool_answer(&format!("Triton Code has no tool named {tool}."), false));
         }
-        if task.is_empty() {
-            return link.reply(&id, tool_answer("Give the helper agent a task.", false));
-        }
-        let helper = match self.customs.helper(name) {
-            Ok(helper) => helper.clone(),
-            Err(reason) => {
-                let why = format!("{reason} The helper agents are: {}.", self.customs.call_names().join(", "));
-                return link.reply(&id, tool_answer(&why, false));
+        match self.called_run(params) {
+            Err(why) => link.reply(&id, tool_answer(&why, false)),
+            Ok(run) => {
+                let runs_on = run.pick.words();
+                self.log.change(&run.step, |shown| shown.runs_on = runs_on);
+                self.help.runs.push(Run { call: Some(id), ..run });
+                self.pump(link);
             }
-        };
-        self.help.runs.push(new_run(text(params, "callId"), &helper, task, Some(id)));
-        self.pump(link);
+        }
+    }
+
+    /// The helper a call of the tool asks for, or why it cannot be started.
+    fn called_run(&self, params: &Value) -> Result<Run, String> {
+        let given = &params["arguments"];
+        let task = text(given, "task").trim();
+        if task.is_empty() {
+            return Err("Give the helper agent a task.".to_string());
+        }
+        let known = || self.customs.call_names().join(", ");
+        let helper = self.customs.helper(text(given, "agent")).map_err(|reason| format!("{reason} The helper agents are: {}.", known()))?;
+        let wanted = Wish { model: given["model"].as_str(), effort: given["effort"].as_str() };
+        let chosen = levels::pick(wanted, helper.wish(), &self.model, self.effort.as_deref())?;
+        Ok(new_run(text(params, "callId"), helper, task, chosen, None))
     }
 
     /// Open a conversation for each helper that waits, while fewer than three are at work.
@@ -233,7 +284,7 @@ impl Session {
                 self.log.change(&run.step, |shown| shown.progress = WAITS.to_string());
                 continue;
             }
-            let mut params = thread_start(&cwd, mode, &format!("{INSTRUCTIONS}\n\n{}", run.text));
+            let mut params = thread_start(&cwd, mode, &run.instructions());
             params["ephemeral"] = json!(true);
             self.sent.insert(link.request("thread/start", params), Sent::Helper { step: run.step.clone(), turn: false });
             self.log.change(&run.step, |shown| shown.progress.clear());
@@ -252,7 +303,7 @@ impl Session {
         }
     }
 
-    /// A helper's conversation is open: give it its task, in the mode the session is in.
+    /// A helper's conversation is open: set it to work, in the mode the session is in.
     fn helper_opened(&mut self, link: &mut dyn Link, index: usize, result: &Value) {
         if self.help.runs[index].stopped {
             return self.end_run(link, index, Ended::Stopped);
@@ -262,7 +313,7 @@ impl Session {
         };
         let run = &mut self.help.runs[index];
         run.thread = Some(thread.to_string());
-        let mut params = turn_start(thread, &run.task, self.mode, &self.model);
+        let mut params = turn_start(thread, run.first_message(), self.mode, &run.pick.model, run.pick.effort.as_deref());
         // A helper answers with a report, also in plan mode, where it can only read.
         params["collaborationMode"]["mode"] = json!("default");
         self.sent.insert(link.request("turn/start", params), Sent::Helper { step: run.step.clone(), turn: true });
@@ -342,15 +393,15 @@ impl Session {
         }
     }
 
-    /// Show how the helper the user started ended; its report is kept for the agent's next message.
+    /// Show how the helper the user started ended; its report is kept for the conversation.
     fn report_run(&mut self, run: &Run, ended: &Ended) {
         let steps = count(run.steps, "step");
         match ended {
             Ended::Done(report) => {
                 self.log.result(&run.step, Outcome { text: format!("done, {steps}"), failed: false });
                 self.log.answer(report);
-                let report = clip_end(report, REPORT_LIMIT);
-                self.help.reports.push(format!("The user ran the helper agent {} with the task: {}\nIts report:\n{report}", run.name, run.task));
+                let call = format!("triton-{}-{}", self.log.now, run.step);
+                self.help.reports.extend(report_items(&call, run, report));
             }
             Ended::Stopped => {
                 self.log.change(&run.step, |shown| shown.dead = true);
@@ -393,12 +444,16 @@ impl Session {
         self.help.own = false;
     }
 
-    /// A message for the agent, with the reports of the helpers the user ran since the last one before it.
-    pub(crate) fn with_reports(&mut self, text: &str) -> String {
+    /// Add the reports of the helpers the user ran since the last message to
+    /// the conversation. Sent right before the next message; the engine takes a
+    /// conversation's requests in order.
+    pub(crate) fn hand_over_reports(&mut self, link: &mut dyn Link, thread: &str) {
         if self.help.reports.is_empty() {
-            return text.to_string();
+            return;
         }
-        format!("{}\n\n{text}", std::mem::take(&mut self.help.reports).join("\n\n"))
+        let items = std::mem::take(&mut self.help.reports);
+        let asked = link.request("thread/inject_items", json!({ "threadId": thread, "items": items }));
+        self.sent.insert(asked, Sent::Reports);
     }
 
     /// The files of the change a helper announced under this id.

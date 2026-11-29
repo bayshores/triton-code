@@ -1,11 +1,12 @@
 //! What a plugin brings that the engine does not load: slash commands
 //! (`commands/**/*.md`) and helper agents (`agents/*.md`). Each is a text file
 //! with an optional header. Triton Code reads them from the folders the engine
-//! keeps its installed plugins in.
+//! keeps its installed plugins in, and adds a helper agent of its own.
 
 use std::path::{Path, PathBuf};
 
 use crate::commands::{MenuItem, help_line, is_builtin};
+use crate::levels::{Wish, unasked};
 use crate::paths::clip_end;
 
 /// Put before a command's text that has shell lines: they are never run
@@ -20,7 +21,11 @@ const FILE_LIMIT: u64 = 200_000;
 /// The most characters of what a command or a helper is for.
 const ABOUT_LIMIT: usize = 80;
 /// What a helper agent is, in one sentence.
-const WHAT: &str = "A helper agent does one task in a conversation of its own and reports back. The agent can start one itself.";
+const WHAT: &str = "A helper agent does one task in a conversation of its own and reports back. The agent can start one itself, \
+also on another model: ask for it in words.";
+/// The instructions of the built-in helper agent.
+const GENERAL: &str = "You are a general-purpose helper agent. Do the task completely with the tools you have, then reply with a report: \
+what you did, what you found, and anything that remains.";
 
 /// A slash command a plugin brings.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,10 +46,10 @@ pub struct PluginCommand {
     pub short: bool,
 }
 
-/// A helper agent a plugin brings.
+/// A helper agent: the built-in one, or one a plugin brings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Helper {
-    /// The plugin it comes from.
+    /// The plugin it comes from; empty for the built-in one.
     pub plugin: String,
     /// Its name.
     pub name: String,
@@ -52,6 +57,10 @@ pub struct Helper {
     pub about: String,
     /// Its instructions.
     pub text: String,
+    /// The model its file asks for.
+    pub model: Option<String>,
+    /// The effort level its file asks for.
+    pub effort: Option<String>,
 }
 
 /// Everything the installed plugins bring that Triton Code runs itself.
@@ -59,7 +68,7 @@ pub struct Helper {
 pub struct Customs {
     /// The slash commands, plugin by plugin.
     pub commands: Vec<PluginCommand>,
-    /// The helper agents, plugin by plugin.
+    /// The helper agents: the built-in one, then plugin by plugin.
     pub helpers: Vec<Helper>,
 }
 
@@ -145,7 +154,15 @@ pub fn read_helper(plugin: &str, file_name: &str, file: &str) -> Option<Helper> 
     let name = value(&header, "name").filter(|name| !name.contains(char::is_whitespace)).unwrap_or(file_name);
     let first = text.lines().next().unwrap_or_default().trim_start_matches('#');
     let about = brief(value(&header, "description").unwrap_or(first));
-    Some(Helper { plugin: plugin.to_string(), name: name.to_string(), about, text: text.to_string() })
+    let wanted = |key: &str| value(&header, key).map(str::to_string);
+    let (model, effort) = (wanted("model"), wanted("effort"));
+    Some(Helper { plugin: plugin.to_string(), name: name.to_string(), about, text: text.to_string(), model, effort })
+}
+
+/// The helper agent that is there without any plugin.
+fn general() -> Helper {
+    let (name, about, text) = ("general".to_string(), "Does any task.".to_string(), GENERAL.to_string());
+    Helper { plugin: String::new(), name, about, text, model: None, effort: None }
 }
 
 /// The text the agent gets for a command: `$ARGUMENTS` is everything typed
@@ -216,10 +233,11 @@ fn markdown(path: &Path) -> Option<String> {
     (named && small).then(|| std::fs::read_to_string(path).ok()).flatten()
 }
 
-/// Read the commands and the helper agents of every installed plugin, from
-/// the engine's home. Of a plugin kept in several versions, the newest counts.
+/// The built-in helper agent, and the commands and helper agents of every
+/// installed plugin, read from the engine's home. Of a plugin kept in several
+/// versions, the newest counts.
 pub fn load_customs(engine_home: &Path) -> Customs {
-    let mut customs = Customs::default();
+    let mut customs = Customs { commands: Vec::new(), helpers: vec![general()] };
     for market in folders(&engine_home.join("plugins").join("cache")) {
         for plugin in folders(&market) {
             let Some(root) = folders(&plugin).into_iter().max_by_key(|version| version_key(version)) else { continue };
@@ -262,9 +280,18 @@ impl PluginCommand {
 }
 
 impl Helper {
-    /// The name that always reaches it: `plugin:name`.
+    /// The name that always reaches it: `plugin:name`, or its own name for the built-in one.
     pub fn long(&self) -> String {
-        format!("{}:{}", self.plugin, self.name)
+        if self.plugin.is_empty() { self.name.clone() } else { format!("{}:{}", self.plugin, self.name) }
+    }
+
+    /// The model and effort its own file asks for.
+    pub fn wish(&self) -> Wish<'_> {
+        Wish { model: self.model.as_deref(), effort: self.effort.as_deref() }
+    }
+
+    fn origin(&self) -> String {
+        if self.plugin.is_empty() { "built in".to_string() } else { format!("plugin {}", self.plugin) }
     }
 }
 
@@ -321,19 +348,21 @@ impl Customs {
         }
     }
 
-    /// The name each helper is run by: its own, or `plugin:name` when two plugins use the same.
+    /// The name each helper is run by: its own when no other has it (the
+    /// built-in one always keeps its own), else `plugin:name`.
     pub fn call_names(&self) -> Vec<String> {
         let alone = |helper: &Helper| self.helpers.iter().filter(|other| other.name.eq_ignore_ascii_case(&helper.name)).count() == 1;
         self.helpers.iter().map(|helper| if alone(helper) { helper.name.clone() } else { helper.long() }).collect()
     }
 
-    /// The list `/agents` shows.
-    pub fn agents_text(&self) -> String {
-        if self.helpers.is_empty() {
-            return "No helper agents. Plugins bring them: /plugins".to_string();
-        }
+    /// The list `/agents` shows. `model` and `effort` are the conversation's,
+    /// for what each helper would run on when nothing else is asked.
+    pub fn agents_text(&self, model: &str, effort: Option<&str>) -> String {
         let names = self.call_names();
-        let row = |(helper, name): (&Helper, &String)| format!("  {name} (plugin {})\n      {}", helper.plugin, helper.about);
+        let row = |(helper, name): (&Helper, &String)| {
+            let runs = unasked(helper.wish(), model, effort).words();
+            format!("  {name} ({})\n      {}\n      runs on {runs}", helper.origin(), helper.about)
+        };
         let rows: Vec<String> = self.helpers.iter().zip(&names).map(row).collect();
         format!("Helper agents\n{}\nRun one: /agent <name> <task>\n{WHAT}", rows.join("\n"))
     }

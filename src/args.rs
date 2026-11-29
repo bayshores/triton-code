@@ -118,7 +118,7 @@ pub fn usage_text() -> String {
         "Usage: triton-code [options]",
         "  -C, --cwd <dir>     work in <dir>",
         "  --mode <mode>       supervised | edits | auto | full | plan",
-        "  --model <name>      gateway model (default: api-glm-5.3)",
+        "  --model <name>      gateway model (default: api-deepseek-4.1-flash)",
         "  --resume <id>       resume a session",
         "  -c, --continue      continue the most recent session",
         "  -p, --print <text>  one-shot: run one turn and exit",

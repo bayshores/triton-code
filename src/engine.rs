@@ -60,6 +60,11 @@ pub fn engine_home(config: &Config) -> PathBuf {
 /// own Codex, whose logins Triton must not read, replace or remove.
 const LOGIN_STORE: &str = "mcp_oauth_credentials_store=\"file\"";
 
+/// The engine's own tools for helper agents stay off: they refuse the gateway's
+/// model names and their messages would mix into the conversation. Triton Code
+/// has its own tool, `run_agent`.
+const NO_ENGINE_HELPERS: &str = "agents.enabled=false";
+
 /// The arguments of the engine's own command that forgets the login of the MCP server `name`.
 pub fn logout_args(name: &str) -> Vec<String> {
     ["mcp", "logout", name, "-c", LOGIN_STORE].map(String::from).to_vec()
@@ -80,7 +85,8 @@ pub fn launch_args(config: &Config) -> Vec<String> {
     let quoted = |text: &str| Value::from(text).to_string();
     let address = quoted(&format!("{}/v1", config.base_url));
     let entry = format!("model_providers.{PROVIDER}={{name=\"TritonAI\", base_url={address}, env_key=\"{KEY_NAME}\", wire_api=\"responses\"}}");
-    let settings = [format!("model_provider=\"{PROVIDER}\""), format!("model={}", quoted(&config.model)), entry, LOGIN_STORE.to_string()];
+    let provider = format!("model_provider=\"{PROVIDER}\"");
+    let settings = [provider, format!("model={}", quoted(&config.model)), entry, LOGIN_STORE.to_string(), NO_ENGINE_HELPERS.to_string()];
     let mut args = vec!["app-server".to_string()];
     for setting in settings {
         args.extend(["-c".to_string(), setting]);

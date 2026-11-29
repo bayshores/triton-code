@@ -39,9 +39,10 @@ pub struct MenuItem {
 /// A command as listed: its name, what may follow it, and what it does.
 type Entry = (&'static str, &'static str, &'static str);
 
-const ENTRIES: [Entry; 23] = [
+const ENTRIES: [Entry; 24] = [
     ("help", "", "Show the commands and the keys"),
     ("model", "[name]", "Show or switch the model"),
+    ("effort", "[level]", "Show or set how long the model thinks: low | high | default"),
     ("mode", "[mode]", "Switch: supervised | edits | auto | full | plan"),
     ("plan", "", "Switch to plan mode, or show the plan the agent wrote"),
     ("skills", "", "List the installed skills"),

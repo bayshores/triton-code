@@ -8,7 +8,7 @@ use triton_code::engine::{engine_home, engine_program, launch_args, logout_args,
 use triton_code::env::Env;
 
 fn config() -> Config {
-    Config { home: PathBuf::from("/tmp/th"), base_url: "https://x.edu".to_string(), model: "api-glm-5.3".to_string(), mode: Mode::Auto }
+    Config { home: PathBuf::from("/tmp/th"), base_url: "https://x.edu".to_string(), model: "api-glm-5.3".to_string(), mode: Mode::Auto, effort: None }
 }
 
 #[test]
@@ -27,8 +27,14 @@ fn the_engine_is_pointed_at_the_gateway_by_arguments_and_the_key_is_only_named()
 #[test]
 fn logins_of_mcp_servers_are_kept_in_the_engine_s_own_folder_and_logout_looks_there_too() {
     let store = "mcp_oauth_credentials_store=\"file\"";
-    assert_eq!(launch_args(&config())[7..], ["-c", store]);
+    assert_eq!(launch_args(&config())[7..9], ["-c", store]);
     assert_eq!(logout_args("docs"), ["mcp", "logout", "docs", "-c", store]);
+}
+
+#[test]
+fn the_engine_s_own_helper_tools_are_off() {
+    // They refuse the gateway's model names, and their messages would mix into the conversation.
+    assert_eq!(launch_args(&config())[9..], ["-c", "agents.enabled=false"]);
 }
 
 #[test]

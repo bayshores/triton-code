@@ -15,6 +15,7 @@ const CTX: Ctx = Ctx { theme: PLAIN, width: 60, cwd: Some("/work"), home: "/home
 const BASE: DockState = DockState {
     mode: Mode::Auto,
     model: "api-glm-5.3",
+    effort: "",
     branch: "main",
     context: Some(4),
     busy: false,
@@ -56,6 +57,8 @@ fn the_idle_area_is_a_rule_the_prompt_a_rule_the_status_row_and_the_mode_row() {
     assert_eq!((made.row, made.col), (2, 2));
     let bare = dock(&DockState { branch: "", context: None, mode: Mode::Plan, ..BASE });
     assert_eq!(&bare.lines[4..], ["  api-glm-5.3", "  plan · shift+tab switches · / commands · ? keys"]);
+    // The effort stands after the model, only when one is sent.
+    assert_eq!(dock(&DockState { effort: "low", ..BASE }).lines[4], "  api-glm-5.3 · effort low · main · 4% context");
 }
 
 #[test]
@@ -129,9 +132,9 @@ fn a_long_list_shows_a_window_that_follows_the_chosen_row() {
     let line = chars("/");
     let top = dock(&typed(&line));
     assert_eq!(top.list.map(|list| (list.start, list.count)), Some((0, 6)));
-    assert_eq!(top.lines[7], "    17 more · ↑↓ to move, or keep typing");
-    let down = dock(&DockState { menu: 14, ..typed(&line) });
-    assert_eq!(down.list.map(|list| (list.start, list.count)), Some((9, 6)));
+    assert_eq!(top.lines[7], "    18 more · ↑↓ to move, or keep typing");
+    let down = dock(&DockState { menu: 15, ..typed(&line) });
+    assert_eq!(down.list.map(|list| (list.start, list.count)), Some((10, 6)));
     assert!(down.lines[6].starts_with("  ▸ /config"));
 }
 

@@ -54,15 +54,18 @@ fn a_conversation_starts_with_the_modes_sandbox_and_triton_s_instructions() {
 
 #[test]
 fn every_turn_carries_the_mode_so_a_switch_takes_effect() {
-    let edits = turn_start("t1", "hello", Mode::Edits, "api-glm-5.3");
+    let edits = turn_start("t1", "hello", Mode::Edits, "api-glm-5.3", None);
     assert_eq!(edits["threadId"], "t1");
     assert_eq!(edits["input"][0], json!({ "type": "text", "text": "hello", "text_elements": [] }));
     assert_eq!(edits["sandboxPolicy"]["type"], "workspaceWrite");
     assert_eq!(edits["collaborationMode"]["mode"], "default");
-    let plan = turn_start("t1", "hello", Mode::Plan, "api-glm-5.3");
+    let plan = turn_start("t1", "hello", Mode::Plan, "api-glm-5.3", Some("low"));
     assert_eq!(plan["sandboxPolicy"], json!({ "type": "readOnly", "networkAccess": false }));
     assert_eq!(plan["collaborationMode"]["mode"], "plan");
     assert_eq!(plan["collaborationMode"]["settings"]["model"], "api-glm-5.3");
+    // No effort is said as none, which also clears the effort of an earlier turn.
+    assert_eq!(plan["collaborationMode"]["settings"]["reasoning_effort"], "low");
+    assert_eq!(edits["collaborationMode"]["settings"].get("reasoning_effort"), Some(&json!(null)));
 }
 
 #[test]

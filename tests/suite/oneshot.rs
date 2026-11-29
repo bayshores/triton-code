@@ -16,7 +16,7 @@ fn notice(method: &str, params: serde_json::Value) -> Incoming {
 }
 
 fn started(link: &mut FakeLink) -> OneShot {
-    let mut shot = OneShot::begin(link, "/work", "say hi", Mode::Supervised, "api-glm-5.3", "Surfed");
+    let mut shot = OneShot::begin(link, "/work", "say hi", Mode::Supervised, "api-glm-5.3", None, "Surfed");
     let opened = Incoming::Answer { id: 1, outcome: Ok(json!({ "thread": { "id": "t1" } })) };
     assert_eq!(shot.handle(link, opened, &CTX, &mut Vec::new()), Step::Continue);
     shot
@@ -43,6 +43,17 @@ fn the_turn_starts_when_the_conversation_is_open() {
     assert_eq!(methods, ["thread/start", "turn/start"]);
     assert_eq!(link.requests[1].1["threadId"], "t1");
     assert_eq!(link.requests[1].1["input"][0]["text"], "say hi");
+}
+
+#[test]
+fn the_saved_effort_goes_with_the_one_message_when_the_model_takes_it() {
+    for (model, sent) in [("api-glm-5.3", json!("high")), ("api-muse-glimmer-30b", json!(null))] {
+        let mut link = FakeLink::default();
+        let mut shot = OneShot::begin(&mut link, "/work", "say hi", Mode::Supervised, model, Some("high"), "Surfed");
+        let opened = Incoming::Answer { id: 1, outcome: Ok(json!({ "thread": { "id": "t1" } })) };
+        shot.handle(&mut link, opened, &CTX, &mut Vec::new());
+        assert_eq!(link.requests[1].1["collaborationMode"]["settings"]["reasoning_effort"], sent);
+    }
 }
 
 #[test]

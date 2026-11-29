@@ -14,12 +14,13 @@ mod slash;
 
 use std::collections::{HashMap, VecDeque};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::args::Mode;
 use crate::config::{Config, Settings, write_settings};
 use crate::custom::Customs;
 use crate::feed::FeedState;
+use crate::levels;
 use crate::modes::next_mode;
 use crate::protocol::{Link, thread_start, turn_start};
 use crate::theme::Tone;
@@ -71,6 +72,8 @@ pub(crate) enum Sent {
     Extend(extend::Step),
     /// A request made for the helper agent shown by `step`: the one that opens its conversation, or (`turn`) one about its turn.
     Helper { step: String, turn: bool },
+    /// The reports of helper agents are added to the conversation.
+    Reports,
     /// Anything else; the words name it when it fails.
     Other(&'static str),
 }
@@ -107,6 +110,8 @@ pub struct Session {
     pub mode: Mode,
     /// The gateway model.
     pub model: String,
+    /// The chosen effort level; none when none is chosen. It is sent only to a model that takes it.
+    pub effort: Option<String>,
     /// A turn or a shell command is running.
     pub busy: bool,
     /// What runs is the user's own shell command.
@@ -145,18 +150,18 @@ impl Session {
     pub fn new(setup: Setup) -> Session {
         let mut log = Transcript::new(setup.collapse);
         log.model = setup.config.model.clone();
-        let word = pick_word(&setup.words, 0.0).clone();
         let (mode, model) = (setup.config.mode, setup.config.model.clone());
         Session {
             log,
             feed: FeedState::default(),
             mode,
             model,
+            effort: setup.config.effort.clone(),
             busy: false,
             shell: false,
             done: false,
             skills: Vec::new(),
-            word,
+            word: pick_word(&setup.words, 0.0).clone(),
             effects: Vec::new(),
             setup,
             thread: None,
@@ -264,8 +269,9 @@ impl Session {
         let Some(thread) = self.thread.clone() else { return };
         self.word = pick_word(&self.setup.words, (self.log.now % 1_000) as f64 / 1_000.0).clone();
         self.feed.word = self.word.done.clone();
-        let whole = self.with_reports(text);
-        let mut params = turn_start(&thread, &whole, self.mode, &self.model);
+        self.hand_over_reports(link, &thread);
+        let effort = levels::sent(&self.model, self.effort.as_deref());
+        let mut params = turn_start(&thread, text, self.mode, &self.model, effort);
         let named = text.strip_prefix('$').and_then(|rest| rest.split_whitespace().next());
         if let Some(skill) = named.and_then(|name| self.skills.iter().find(|skill| skill.name == name)) {
             let input = json!({ "type": "skill", "name": skill.name, "path": skill.path });
@@ -329,14 +335,14 @@ impl Session {
     pub(crate) fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
         if mode != Mode::Plan {
-            self.remember("mode", mode.word());
+            self.remember("mode", json!(mode.word()));
         }
     }
 
     /// Save a choice to triton.json; failing to save never stops the session.
-    pub(crate) fn remember(&mut self, name: &str, value: &str) {
+    pub(crate) fn remember(&mut self, name: &str, value: Value) {
         let mut patch = Settings::new();
-        patch.insert(name.to_string(), json!(value));
+        patch.insert(name.to_string(), value);
         if write_settings(&self.setup.config.home, patch).is_err() {
             self.note("(could not save this choice to triton.json)");
         }

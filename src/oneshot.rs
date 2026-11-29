@@ -26,6 +26,7 @@ pub struct OneShot {
     prompt: String,
     mode: Mode,
     model: String,
+    effort: Option<String>,
     opening: u64,
     log: Transcript,
     state: FeedState,
@@ -35,15 +36,17 @@ pub struct OneShot {
 
 impl OneShot {
     /// Ask the engine for a conversation; the turn starts when it answers.
-    /// `word` closes the turn, e.g. "Surfed".
-    pub fn begin(link: &mut dyn Link, cwd: &str, prompt: &str, mode: Mode, model: &str, word: &str) -> OneShot {
+    /// `effort` is the saved one, sent when the model takes it; `word` closes
+    /// the turn, e.g. "Surfed".
+    pub fn begin(link: &mut dyn Link, cwd: &str, prompt: &str, mode: Mode, model: &str, effort: Option<&str>, word: &str) -> OneShot {
         let instructions = format!("You are running inside {}, a terminal coding agent for UC San Diego's TritonAI gateway.", crate::look::NAME);
         let opening = link.request("thread/start", thread_start(cwd, mode, &instructions));
         let (prompt, model) = (prompt.to_string(), model.to_string());
+        let effort = crate::levels::sent(&model, effort).map(str::to_string);
         let mut state = FeedState::default();
         state.word = word.to_string();
         let log = Transcript::new(Collapse::Looks);
-        OneShot { prompt, mode, model, opening, log, state, printer: Printer::default(), refused: 0 }
+        OneShot { prompt, mode, model, effort, opening, log, state, printer: Printer::default(), refused: 0 }
     }
 
     /// Act on one line from the engine; rows that are final are written to `out`.
@@ -62,7 +65,7 @@ impl OneShot {
 
     fn send(&mut self, link: &mut dyn Link, result: &Value) {
         let thread = result["thread"]["id"].as_str().unwrap_or_default();
-        link.request("turn/start", turn_start(thread, &self.prompt, self.mode, &self.model));
+        link.request("turn/start", turn_start(thread, &self.prompt, self.mode, &self.model, self.effort.as_deref()));
     }
 
     fn refuse(&mut self, link: &mut dyn Link, id: &Value, method: &str) {

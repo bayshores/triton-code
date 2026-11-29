@@ -63,7 +63,7 @@ Other ways to start:
 | `triton-code --continue` | continue the most recent conversation in this folder |
 | `triton-code --resume <id>` | continue a conversation by its id |
 | `triton-code --mode <mode>` | start in a mode (see below) |
-| `triton-code --model <name>` | use another gateway model (default `api-glm-5.3`) |
+| `triton-code --model <name>` | use another gateway model (default `api-deepseek-4.1-flash`) |
 | `triton-code --plain` | plain lines, no live interface (also used when input is piped) |
 
 ## Modes
@@ -98,13 +98,55 @@ switches to full.
 The interface takes the whole screen. `/tui default` keeps the conversation in
 the terminal's own scrollback instead; `/tui fullscreen` switches back.
 
+## Models and effort
+
+The default model is `api-deepseek-4.1-flash`. `/model` lists the models of the
+gateway and `/model <name>` switches.
+
+Effort is how long a model thinks before it answers. `/effort` shows the choice
+and what your model takes; `/effort low`, `/effort high` and `/effort default`
+change it. `default` sends nothing. The choice is saved, shown under the input,
+and used by `-p` too. A saved choice is sent only to a model that takes it.
+
+| Model | Effort levels | What was measured (2026-11-28) |
+|---|---|---|
+| `api-deepseek-4.1-flash` | `low`, `high` | `low` thinks less than `high`; the gateway refuses `medium` and `max` |
+| `api-glm-5.3-flash` | `low`, `high` | `default` thinks far longer than `high` |
+| `api-glm-5.3` | `low`, `high` | not in the gateway's model list |
+| `api-muse-glimmer-30b` | none | the setting changes nothing |
+
+Another model gets no effort level.
+
+## Helper agents
+
+A helper agent does one task in a conversation of its own and reports back.
+`general` is built in; your plugins can bring more. `/agents` lists them and the
+model and effort each would use.
+
+- **You start one** with `/agent <name> <task>`. Its report is shown, and it
+  reaches the agent with your next message, marked as a tool's result.
+- **The agent starts one** when it finds it useful, or when you ask: "have a
+  general helper on GLM Flash, low effort, count the test files".
+- **Model and effort.** A helper uses what the agent asks for. Without that, it
+  uses the `model` and `effort` lines of its plugin file, where the model is
+  DeepSeek, GLM Flash or Muse by its full name (`sonnet` or `inherit` mean your
+  model); else your model. Your effort goes only to a helper on your model. The
+  agent can give a helper one of those three models, or yours.
+- **While it works** it shows as one step with its model, counting what it does.
+  It works in the same folder and the same mode, and a question it has for you
+  names it. `esc` stops it. At most three work at once; a helper cannot start
+  helpers. `/usage` counts their tokens on a line of its own.
+- **Permission.** A task the agent writes goes into the helper's instructions,
+  not into a message from you, so auto mode's reviewer does not take it for
+  your permission.
+- With `-p` (one turn, then exit) there are no helper agents.
+
 ## MCP servers, plugins and hooks
 
 An MCP server is a program, or an address on the web, that gives the agent
 more tools. A plugin is a package of skills, MCP servers, hooks, slash
 commands and helper agents. A hook is a command that a plugin runs by itself
-at a certain moment, for example each time you send a message. A helper agent
-does one task in a conversation of its own and reports back. A marketplace is
+at a certain moment, for example each time you send a message. A marketplace is
 a folder or a Git repository that lists plugins.
 
 | Command | What it does |
@@ -122,7 +164,7 @@ a folder or a Git repository that lists plugins.
 | `/hooks` | list the hooks, each with its number |
 | `/hooks trust <number>` | let a hook run |
 | `/hooks untrust <number>` | stop it again |
-| `/agents` | list the helper agents your plugins bring |
+| `/agents` | list the helper agents |
 | `/agent <name> <task>` | run a helper agent on one task |
 
 - **Secrets stay in your environment.** `/mcp add docs --env DOCS_KEY node server.js`
@@ -160,30 +202,25 @@ a folder or a Git repository that lists plugins.
   run it first. It does so under the rules of the mode you are in, so in
   `supervised` mode a command that changes something asks first.
 - **A plugin's helper agents work.** A file in a plugin's `agents/` folder is
-  a helper agent. `/agent <name> <task>` runs one; the agent can also start
-  one itself. A helper works in a conversation of its own, in the same folder
-  and the same mode, and shows as one step that counts what it does. A
-  question it has for you names it. `esc` stops it. Its report is shown and
-  goes to the agent. At most three helpers work at once; a helper cannot
-  start helpers. `/usage` counts their tokens on a line of its own.
+  a helper agent; see [Helper agents](#helper-agents).
 - **Not carried over from a plugin's files.** A command's `allowed-tools` and
-  `model` lines and a helper agent's `tools` and `model` lines: the mode and
-  `/model` decide instead. A file named with `@` in a command is not put in;
-  the agent reads it itself. With `-p` (one turn, then exit) a plugin's
-  commands and helper agents are not available.
+  `model` lines and a helper agent's `tools` line: the mode and `/model` decide
+  instead. A file named with `@` in a command is not put in; the agent reads it
+  itself. With `-p` (one turn, then exit) a plugin's commands are not
+  available.
 
 ## Settings and files
 
 | Variable | Meaning | Default |
 |---|---|---|
 | `TRITONAI_API_KEY` | your key | none; required |
-| `TRITON_MODEL` | the model | `api-glm-5.3` |
+| `TRITON_MODEL` | the model | `api-deepseek-4.1-flash` |
 | `TRITON_BASE_URL` | the gateway | `https://tritonai-api.ucsd.edu` |
 | `TRITON_CODE_HOME` | where Triton Code keeps its files | `~/.triton-code` |
 | `TRITON_CODEX_BIN` | the engine program | `codex`; the npm install sets it |
 
 Triton Code keeps its files in `~/.triton-code`: `triton.json` (the saved mode,
-model and view; `/config` explains each value), the inputs you typed, and
+model, effort and view; `/config` explains each value), the inputs you typed, and
 `codex/`, the engine's own folder with the saved conversations, the MCP
 servers, their logins, the plugins and the trusted hooks. It does not read or
 change `~/.codex`.

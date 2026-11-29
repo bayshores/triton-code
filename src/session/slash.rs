@@ -10,6 +10,7 @@ use crate::args::Mode;
 use crate::commands::{Command, mode_from_name, parse_command, prompt_for};
 use crate::config::read_settings;
 use crate::engine::engine_home;
+use crate::levels;
 use crate::outcome::count;
 use crate::protocol::Link;
 use crate::report::{Status, config_text, export_name, export_text, instruction_files, last_answer, memory_text, permissions_text, status_text};
@@ -30,6 +31,7 @@ impl Session {
             "status" | "usage" | "config" | "memory" | "permissions" => self.report(&command.name),
             "mode" => self.mode_command(&command.arg),
             "model" => self.model_command(&command.arg),
+            "effort" => self.effort_command(&command.arg),
             "plan" => self.plan_command(),
             "skills" => self.skills_command(),
             "mcp" => self.mcp_command(link, &command.arg),
@@ -67,9 +69,11 @@ impl Session {
     fn report(&mut self, name: &str) {
         let (config, cwd) = (self.setup.config.clone(), self.setup.cwd.clone());
         let home = config.home.to_string_lossy().into_owned();
+        let effort = levels::shown(&self.model, self.effort.as_deref());
         let text = match name {
             "status" => status_text(&Status {
                 model: &self.model,
+                effort: &effort,
                 mode: self.mode.word(),
                 base_url: &config.base_url,
                 cwd: &cwd,
@@ -103,8 +107,26 @@ impl Session {
         }
         self.model = arg.to_string();
         self.log.model = self.model.clone();
-        self.remember("model", arg);
-        self.say(&format!("model: {arg}"));
+        self.remember("model", json!(arg));
+        // A saved effort the new model does not take is said at once.
+        let unsent = self.effort.as_deref().filter(|level| !levels::takes(&self.model, level));
+        let effort = unsent.map(|level| format!("\neffort: {}", levels::shown(&self.model, Some(level))));
+        self.say(&format!("model: {arg}{}", effort.unwrap_or_default()));
+    }
+
+    /// /effort: say how long the model thinks and what it takes, or change it. The choice is kept for the next start.
+    fn effort_command(&mut self, arg: &str) {
+        let wanted = arg.to_ascii_lowercase();
+        let effort = match wanted.as_str() {
+            "" => return self.say(&format!("effort: {}\n{}", levels::shown(&self.model, self.effort.as_deref()), levels::choices(&self.model))),
+            "default" => None,
+            level if levels::takes(&self.model, level) => Some(wanted.clone()),
+            _ => return self.say(&levels::choices(&self.model)),
+        };
+        self.remember("effort", json!(effort));
+        self.effort = effort;
+        let when = if self.busy { " (from the next message)" } else { "" };
+        self.say(&format!("effort: {}{when}", levels::shown(&self.model, self.effort.as_deref())));
     }
 
     /// What the gateway answered to `Effect::ListModels`: its chat models, or why it could not say.
@@ -172,7 +194,7 @@ impl Session {
             let now = if settings.get("tui").and_then(|view| view.as_str()) == Some("default") { "default" } else { "fullscreen" };
             return self.say(&format!("tui: {now}\nusage: /tui fullscreen   or   /tui default"));
         }
-        self.remember("tui", arg);
+        self.remember("tui", json!(arg));
         self.effects.push(Effect::SetView(arg.to_string()));
         self.say(&format!("tui: {arg}"));
     }
