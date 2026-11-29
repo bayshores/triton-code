@@ -32,7 +32,7 @@ fn text<'a>(value: &'a Value, name: &str) -> &'a str {
 /// The dialog for the field a form is at. `trouble` says why the last answer was not taken.
 fn field_ask(filling: Filling, trouble: &str) -> Ask {
     let place = Place { server: &filling.server, message: &filling.message, at: (filling.at, filling.fields.len()), picked: &filling.picked, trouble };
-    Ask { card: field_card(&filling.fields[filling.at], &place), wanted: Wanted::Form(filling) }
+    Ask::new(field_card(&filling.fields[filling.at], &place), Wanted::Form(filling))
 }
 
 impl Session {
@@ -42,13 +42,13 @@ impl Session {
         if params["_meta"]["codex_approval_kind"] == "mcp_tool_call" {
             let tool = format!("{server}.{}", text(&params["_meta"], "tool_name"));
             let item = self.running_tool(|name| name == tool);
-            return self.ask_about(&item.clone(), Ask { card: tool_card(params), wanted: Wanted::Tool { id, item } });
+            return self.ask_about(&item.clone(), Ask::new(tool_card(params), Wanted::Tool { id, item }));
         }
         let item = self.running_tool(|name| name.strip_prefix(server).is_some_and(|rest| rest.starts_with('.')));
         match params["mode"].as_str() {
             Some("form") => {
                 let fields = fields_from(&params["requestedSchema"]);
-                let agree = Ask { card: agree_card(server, message), wanted: Wanted::Agree { id: id.clone(), item: item.clone(), address: None } };
+                let agree = Ask::new(agree_card(server, message), Wanted::Agree { id: id.clone(), item: item.clone(), address: None });
                 let (server, message, filled, picked) = (server.to_string(), message.to_string(), Vec::new(), Vec::new());
                 let filling = Filling { id, item: item.clone(), server, message, fields, filled, at: 0, picked };
                 self.ask_about(&item, if filling.fields.is_empty() { agree } else { field_ask(filling, "") });
@@ -71,7 +71,7 @@ impl Session {
             return self.note(&format!("The MCP server {server} asked to open an address that is not a web address; it was refused:\n{address}"));
         }
         let card = link_card(server, text(params, "message"), address, self.setup.live);
-        self.ask_about(&item.clone(), Ask { card, wanted: Wanted::Agree { id, item, address: Some(address.to_string()) } });
+        self.ask_about(&item.clone(), Ask::new(card, Wanted::Agree { id, item, address: Some(address.to_string()) }));
     }
 
     /// The answer to a yes-or-no question of a server; a yes to an address opens it for a person.
@@ -112,7 +112,7 @@ impl Session {
         let Some(ask) = self.asks.pop_front() else { return };
         let filling = match ask.wanted {
             Wanted::Form(filling) => filling,
-            wanted => return self.asks.push_front(Ask { card: ask.card, wanted }),
+            wanted => return self.asks.push_front(Ask { wanted, ..ask }),
         };
         match typed(&filling.fields[filling.at], line) {
             Ok(value) => self.filled(link, filling, value),

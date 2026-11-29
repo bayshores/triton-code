@@ -32,11 +32,14 @@ fn status_lines_up_its_values() {
 
 #[test]
 fn usage_gives_tokens_and_how_full_the_conversation_is_and_says_there_is_no_cost() {
-    let text = usage_text(52_000, Some((11_860, 258_400)), 0);
+    let text = usage_text(52_000, Some((11_860, 258_400)), 0, 0);
     assert_eq!(text, "tokens used:  52.0k\nconversation: 4% full (11.9k of 258.4k tokens)\ncost:         the gateway does not report one");
-    assert!(usage_text(0, None, 0).contains("conversation: not known yet"));
+    assert!(usage_text(0, None, 0, 0).contains("conversation: not known yet"));
     assert!(!text.contains("helper agents"));
-    assert!(usage_text(52_000, None, 1_234).contains("helper agents: 1.2k more, in conversations of their own"));
+    assert!(usage_text(52_000, None, 1_234, 0).contains("helper agents: 1.2k more, in conversations of their own"));
+    let both = usage_text(52_000, None, 1_234, 2_000);
+    assert!(both.find("helper agents:") < both.find("teammates:"), "{both}");
+    assert!(both.contains("teammates:     2.0k more, in conversations of their own"), "{both}");
 }
 
 #[test]

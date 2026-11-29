@@ -91,7 +91,9 @@ impl Place<'_> {
     /// A session in this place; `live` when a person is at the keyboard of the live interface.
     fn session(&self, live: bool) -> Session {
         let (config, cwd, home) = (self.config.clone(), self.cwd.to_string(), self.home.clone());
-        Session::new(Setup { config, cwd, home, utc_offset: self.utc_offset, words: own_words(), live, collapse: Collapse::Looks })
+        // Teams need a person: the live interface, or the plain one in a terminal.
+        let team = live || std::io::stdin().is_terminal();
+        Session::new(Setup { config, cwd, home, utc_offset: self.utc_offset, words: own_words(), live, team, collapse: Collapse::Looks })
     }
 
     /// Start the engine; its lines arrive as events.
@@ -132,7 +134,7 @@ impl Place<'_> {
                     open_address(self.env, &address);
                 }
                 Effect::Logout(name) => self.log_out(sender, name),
-                Effect::SetView(_) => {}
+                Effect::SetView(_) | Effect::Watch(_) => {}
             }
         }
         farewell

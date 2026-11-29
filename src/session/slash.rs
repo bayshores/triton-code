@@ -39,6 +39,8 @@ impl Session {
             "hooks" => self.hooks_command(link, &command.arg),
             "agents" => self.agents_command(),
             "agent" => self.agent_usage(),
+            "team" => self.team_command(link, &command.arg),
+            "tell" => self.tell_command(&command.arg),
             "copy" => self.copy_command(),
             "export" => self.export_command(&command.arg),
             "tui" => self.tui_command(&command.arg),
@@ -54,7 +56,7 @@ impl Session {
             "compact" => {
                 let asked = link.request("thread/compact/start", json!({ "threadId": thread }));
                 self.sent.insert(asked, Sent::Other("Compacting"));
-                self.busy = true;
+                (self.busy, self.team.compacting) = (true, true);
             }
             "init" => {
                 let prompt = prompt_for(command).unwrap_or_default();
@@ -213,7 +215,7 @@ impl Session {
         let Some(id) = id else {
             return self.say(&format!("no conversation {arg}; run /resume to see the list"));
         };
-        self.start_over();
+        self.start_over(link);
         self.resume(link, &id);
     }
 
@@ -221,12 +223,14 @@ impl Session {
     fn clear_command(&mut self, link: &mut dyn Link) {
         self.halt_runs(link, true);
         self.forget_runs();
-        self.start_over();
+        self.start_over(link);
         self.fresh(link);
         self.note("Fresh conversation started.");
     }
 
-    fn start_over(&mut self) {
+    /// Leave the conversation: its team ends with it.
+    fn start_over(&mut self, link: &mut dyn Link) {
+        self.end_team(link);
         self.log.clear();
         self.thread = None;
         self.plan.clear();

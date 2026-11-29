@@ -72,7 +72,7 @@ fn what_the_agent_asks_for_wins_over_the_helper_s_file_and_the_conversation() {
 #[test]
 fn a_wrong_wish_is_answered_with_the_right_ones() {
     let wrong = pick(wish(Some("gpt-9"), None), Wish::default(), DEEPSEEK, None);
-    let expected = "A helper agent cannot be given the model gpt-9. The models are: api-deepseek-4.1-flash, api-glm-5.3-flash, api-muse-glimmer-30b.";
+    let expected = "An agent cannot be given the model gpt-9. The models are: api-deepseek-4.1-flash, api-glm-5.3-flash, api-muse-glimmer-30b.";
     assert_eq!(wrong, Err(expected.to_string()));
     let max = pick(wish(None, Some("max")), Wish::default(), DEEPSEEK, None);
     assert_eq!(max, Err("api-deepseek-4.1-flash takes the effort low or high, not max.".to_string()));

@@ -32,6 +32,15 @@ pub struct Ask {
     /// What the dialog shows.
     pub card: Card,
     pub(super) wanted: Wanted,
+    /// The teammate that asks; none when the conversation or a helper of it does.
+    pub(super) owner: Option<String>,
+}
+
+impl Ask {
+    /// A question of the conversation, until it is said to be a teammate's.
+    pub(super) fn new(card: Card, wanted: Wanted) -> Ask {
+        Ask { card, wanted, owner: None }
+    }
 }
 
 /// Stands between a dialog's heading and the name of the helper agent that asks.
@@ -57,11 +66,11 @@ impl Session {
     pub(super) fn put_question(&mut self, link: &mut dyn Link, id: Value, method: &str, params: &Value) {
         let item = text(params, "itemId").to_string();
         let ask = match method {
-            "item/commandExecution/requestApproval" => Ask { card: command_card(params), wanted: Wanted::Decision { id, item: item.clone() } },
+            "item/commandExecution/requestApproval" => Ask::new(command_card(params), Wanted::Decision { id, item: item.clone() }),
             "item/fileChange/requestApproval" => {
                 let files = Some(self.changes_of(&item)).filter(|files| !files.is_empty()).unwrap_or_else(|| self.run_changes(&item));
                 let card = change_card(&files, params, Some(&self.setup.cwd), &self.setup.home);
-                Ask { card, wanted: Wanted::Decision { id, item: item.clone() } }
+                Ask::new(card, Wanted::Decision { id, item: item.clone() })
             }
             "item/tool/requestUserInput" => match questions_ask(id.clone(), params) {
                 Some(ask) => ask,
@@ -91,12 +100,13 @@ impl Session {
             Item::Work(work) => work.steps.iter().find_map(|quiet| if let Quiet::Step(step) = quiet { files(step) } else { None }),
             _ => None,
         };
-        self.log.entries.iter().rev().find_map(|entry| found(&entry.item)).unwrap_or_default()
+        let logs = std::iter::once(&self.log).chain(self.mate_logs());
+        logs.flat_map(|log| log.entries.iter().rev()).find_map(|entry| found(&entry.item)).unwrap_or_default()
     }
 
     /// A plan arrived in plan mode: ask whether to carry it out.
     pub(crate) fn ask_plan(&mut self) {
-        self.asks.push_back(Ask { card: plan_card(&self.plan), wanted: Wanted::Plan });
+        self.asks.push_back(Ask::new(plan_card(&self.plan), Wanted::Plan));
     }
 
     /// Which answer a typed line picks: its number, or yes; anything else refuses. For a field that is typed, the line is the answer.
@@ -126,27 +136,38 @@ impl Session {
         let answer = ask.card.answers.get(choice).copied().unwrap_or(Answer::No);
         match ask.wanted {
             Wanted::Decision { ref id, ref item } => self.decide(link, id, item, &ask.card, answer),
-            Wanted::Questions { id, questions, picked } => self.pick(link, id, questions, picked, (&ask.card, answer, choice)),
+            Wanted::Questions { id, questions, picked } => {
+                self.pick(link, Ask { card: ask.card, wanted: Wanted::Questions { id, questions, picked }, owner: ask.owner }, (answer, choice))
+            }
             Wanted::Tool { ref id, ref item } => self.decide_tool(link, id, item, answer),
             Wanted::Form(filling) => self.fill(link, filling, answer, choice),
             Wanted::Agree { id, item, address } => self.agree(link, (&id, &item), address, answer),
             Wanted::Plan => self.start_plan(link, answer),
         }
+        // A teammate's question can be answered when no turn of the conversation runs: what waited goes now.
+        if self.asks.is_empty() {
+            self.release(link);
+        }
+        self.team_pump(link);
+    }
+
+    /// The step a question was about is answered, in whichever conversation shows it.
+    fn answered_step(&mut self, item: &str, answer: Answer) {
+        for log in self.logs() {
+            log.asking(item, false);
+            if answer == Answer::No {
+                log.deny(item);
+            }
+        }
     }
 
     fn decide(&mut self, link: &mut dyn Link, id: &Value, item: &str, card: &Card, answer: Answer) {
-        self.log.asking(item, false);
-        if answer == Answer::No {
-            self.log.deny(item);
-        }
+        self.answered_step(item, answer);
         link.reply(id, decision_reply(card, answer).unwrap_or_else(|| json!({ "decision": "cancel" })));
     }
 
     fn decide_tool(&mut self, link: &mut dyn Link, id: &Value, item: &str, answer: Answer) {
-        self.log.asking(item, false);
-        if answer == Answer::No {
-            self.log.deny(item);
-        }
+        self.answered_step(item, answer);
         link.reply(id, tool_reply(answer));
     }
 
@@ -162,29 +183,26 @@ impl Session {
     }
 
     /// One question answered: ask the next, or send all the answers. Leaving a
-    /// question stops the turn, so the user can answer in their own words.
-    fn pick(
-        &mut self,
-        link: &mut dyn Link,
-        id: Value,
-        questions: Vec<Value>,
-        mut picked: Vec<(String, String)>,
-        (asked, answer, choice): (&Card, Answer, usize),
-    ) {
+    /// question stops the turn of whoever asked, so the user can answer in their own words.
+    fn pick(&mut self, link: &mut dyn Link, ask: Ask, (answer, choice): (Answer, usize)) {
+        let Wanted::Questions { id, questions, mut picked } = ask.wanted else { return };
         if answer != Answer::Pick {
             link.reply(&id, json!({ "answers": {} }));
-            self.stop(link);
+            match ask.owner {
+                Some(name) => self.leave_mate(link, &name),
+                None => drop(self.stop_own(link)),
+            }
             return;
         }
-        picked.push((text(&questions[picked.len()], "id").to_string(), asked.options[choice].clone()));
+        picked.push((text(&questions[picked.len()], "id").to_string(), ask.card.options[choice].clone()));
         if picked.len() == questions.len() {
             return link.reply(&id, question_reply(&picked));
         }
         let mut card = question_card(&questions[picked.len()], picked.len(), questions.len());
-        if let Some((_, name)) = asked.title.split_once(AGENT_MARK) {
+        if let Some((_, name)) = ask.card.title.split_once(AGENT_MARK) {
             name_card(&mut card, name);
         }
-        self.asks.push_front(Ask { card, wanted: Wanted::Questions { id, questions, picked } });
+        self.asks.push_front(Ask { card, wanted: Wanted::Questions { id, questions, picked }, owner: ask.owner });
     }
 
     /// The plan's answer: carry it out in the chosen mode, or go on planning.
@@ -202,5 +220,5 @@ impl Session {
 fn questions_ask(id: Value, params: &Value) -> Option<Ask> {
     let questions = params["questions"].as_array().filter(|questions| !questions.is_empty())?.clone();
     let card = question_card(&questions[0], 0, questions.len());
-    Some(Ask { card, wanted: Wanted::Questions { id, questions, picked: Vec::new() } })
+    Some(Ask::new(card, Wanted::Questions { id, questions, picked: Vec::new() }))
 }

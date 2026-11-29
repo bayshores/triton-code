@@ -41,8 +41,16 @@ fn an_approval_is_a_numbered_question_and_a_plan_is_not_repeated() {
 fn session(name: &str) -> (Session, FakeLink) {
     let config =
         Config { home: temp_dir(name), base_url: "https://gateway.test".to_string(), model: "api-glm-5.3".to_string(), mode: Mode::Edits, effort: None };
-    let setup =
-        Setup { config, cwd: "/work".to_string(), home: "/home/x".to_string(), utc_offset: 0, words: own_words(), live: false, collapse: Collapse::Looks };
+    let setup = Setup {
+        config,
+        cwd: "/work".to_string(),
+        home: "/home/x".to_string(),
+        utc_offset: 0,
+        words: own_words(),
+        live: false,
+        team: false,
+        collapse: Collapse::Looks,
+    };
     let (mut session, mut link) = (Session::new(setup), FakeLink::default());
     session.open(&mut link, "0.1.0", None, false);
     (session, link)

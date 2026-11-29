@@ -21,12 +21,14 @@ impl Session {
             Incoming::Notice { method, params } => self.noticed(link, &method, &params),
             Incoming::Closed => self.engine_gone(),
         }
+        self.team_pump(link);
     }
 
     fn engine_gone(&mut self) {
         self.busy = false;
         self.asks.clear();
         self.forget_runs();
+        self.forget_team();
         self.log.stop();
         self.fail("The engine", "It stopped. Start triton-code again; --continue picks this conversation up.");
         self.quit();
@@ -38,6 +40,7 @@ impl Session {
         match (sent, outcome) {
             (Sent::Extend(step), outcome) => self.extended(link, step, outcome),
             (Sent::Helper { step, turn }, outcome) => self.helper_answered(link, &step, turn, outcome),
+            (Sent::Mate { id, turn }, outcome) => self.mate_answered(link, id, turn, outcome),
             (sent, Ok(result)) => self.succeeded(link, sent, &result),
             (sent, Err(reason)) => self.refused_request(link, sent, &reason),
         }
@@ -68,14 +71,15 @@ impl Session {
                 self.release(link);
             }
             Sent::Skills => self.skills = skills_from(result),
-            Sent::Extend(_) | Sent::Helper { .. } | Sent::Reports | Sent::Other(_) => {}
+            Sent::Extend(_) | Sent::Helper { .. } | Sent::Mate { .. } | Sent::Team(_) | Sent::Reports | Sent::Other(_) => {}
         }
     }
 
     /// The engine refused what was asked.
     fn refused_request(&mut self, link: &mut dyn Link, sent: Sent, reason: &str) {
         match sent {
-            Sent::Skills | Sent::Extend(_) | Sent::Helper { .. } => {}
+            Sent::Skills | Sent::Extend(_) | Sent::Helper { .. } | Sent::Mate { .. } => {}
+            Sent::Team(what) => self.fail(what, reason),
             // The message that follows them still runs.
             Sent::Reports => self.fail("Adding the helper agent's report", reason),
             Sent::Open { resumed: true } => {
@@ -100,7 +104,7 @@ impl Session {
     fn request_failed(&mut self, link: &mut dyn Link, what: &str, reason: &str) {
         self.fail(what, reason);
         if self.feed.turn.is_none() {
-            (self.busy, self.shell) = (false, false);
+            (self.busy, self.shell, self.team.compacting) = (false, false, false);
             self.release(link);
         }
     }
@@ -147,8 +151,11 @@ impl Session {
         if let Some(index) = self.run_of(params) {
             return self.helper_noticed(link, index, method, params);
         }
+        if let Some(index) = self.mate_of(params) {
+            return self.mate_noticed(link, index, method, params);
+        }
         if self.is_gone(params) {
-            return;
+            return self.gone_noticed(link, method, params);
         }
         feed(method, params, &mut self.log, &mut self.feed);
         let item = &params["item"];
@@ -166,14 +173,22 @@ impl Session {
         }
     }
 
+    /// A conversation that is done says something. A turn that starts in it now is stopped.
+    fn gone_noticed(&mut self, link: &mut dyn Link, method: &str, params: &Value) {
+        if method == "turn/started" {
+            self.interrupt_left(link, text(params, "threadId"), text(&params["turn"], "id"));
+        }
+    }
+
     /// A turn is over: a fresh plan is put to the user, else the lines that waited are sent.
     fn turn_ended(&mut self, link: &mut dyn Link) {
         // A stopped shell command says so itself; a stopped turn would end without a word.
         if std::mem::take(&mut self.stopping) && !self.shell {
             self.note(&format!("{} Stopped", crate::look::WAVE));
         }
-        (self.busy, self.shell) = (false, false);
-        self.asks.clear();
+        (self.busy, self.shell, self.team.compacting) = (false, false, false);
+        // A teammate's question stays: its turn goes on.
+        self.asks.retain(|ask| ask.owner.is_some());
         self.halt_runs(link, false);
         if self.feed.failed {
             let reason = self.last_note();

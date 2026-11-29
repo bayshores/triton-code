@@ -306,7 +306,7 @@ fn at_most_three_helpers_run_at_once_and_the_next_starts_when_one_is_done() {
     let starts = |link: &FakeLink| methods(link).iter().filter(|method| **method == "thread/start").count();
     // One conversation of the agent's own, and three of helpers.
     assert_eq!(starts(&link), 4);
-    assert!(said(&session).contains("waits until another helper agent is done"), "{}", said(&session));
+    assert!(said(&session).contains("waits for a free place"), "{}", said(&session));
     answer(&mut session, &mut link, 4, json!({ "thread": { "id": "h1" } }));
     ends(&mut session, &mut link, "h1", "completed");
     assert_eq!((starts(&link), last(&link).0), (5, "thread/start"));

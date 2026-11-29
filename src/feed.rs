@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+use crate::team::is_tool;
 use crate::theme::Tone;
 use crate::transcript::{Act, ChangeKind, FileChange, Outcome, Step, Transcript};
 
@@ -175,13 +176,19 @@ fn step_of(item: &Value) -> Option<Step> {
         "fileChange" => Some(Step::new(id, Act::Change(changes(item)), "")),
         "mcpToolCall" => Some(Step::new(id, Act::Tool { name: tool_name(item) }, "")),
         "webSearch" => Some(Step::new(id, Act::Web { query: text(item, "query").to_string() }, "")),
-        "dynamicToolCall" => Some(helper_step(id, &item["arguments"])),
+        "dynamicToolCall" => Some(own_step(id, item)),
         _ => None,
     }
 }
 
-/// The tool Triton Code answers itself starts a helper agent: its name, and its task as the step's command.
-fn helper_step(id: &str, given: &Value) -> Step {
+/// A tool Triton Code answers itself: one of a team's, shown with whom it is about, or the one that starts a
+/// helper agent, shown with its name, and its task as the step's command.
+fn own_step(id: &str, item: &Value) -> Step {
+    let (tool, given) = (text(item, "tool"), &item["arguments"]);
+    if is_tool(tool) {
+        let about = given["name"].as_str().or(given["to"].as_str()).unwrap_or_default();
+        return Step::new(id, Act::Tool { name: format!("{tool} {about}") }, "");
+    }
     Step::new(id, Act::Agent { name: text(given, "agent").to_string() }, text(given, "task"))
 }
 

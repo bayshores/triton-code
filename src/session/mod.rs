@@ -11,6 +11,7 @@ mod helpers;
 mod hooked;
 mod login;
 mod slash;
+mod team;
 
 use std::collections::{HashMap, VecDeque};
 
@@ -44,6 +45,8 @@ pub enum Effect {
     Open(String),
     /// Run the engine's command that forgets the login of this MCP server, then call `logged_out`.
     Logout(String),
+    /// Show the conversation of this teammate, live.
+    Watch(String),
 }
 
 /// A skill the engine found.
@@ -74,6 +77,10 @@ pub(crate) enum Sent {
     Helper { step: String, turn: bool },
     /// The reports of helper agents are added to the conversation.
     Reports,
+    /// A request made for the teammate with this number: the one that opens its conversation, or (`turn`) one that starts its turn.
+    Mate { id: u64, turn: bool },
+    /// A request for a team that matters only when it fails; the words name it.
+    Team(&'static str),
     /// Anything else; the words name it when it fails.
     Other(&'static str),
 }
@@ -93,12 +100,21 @@ pub struct Setup {
     pub words: Vec<Word>,
     /// A person is at the keyboard: `!` lines are run. Piped input never is.
     pub live: bool,
+    /// A person is at the keyboard, in the live interface or the plain one: teams work.
+    pub team: bool,
     /// Which steps are gathered into groups.
     pub collapse: Collapse,
 }
 
 /// What Triton tells the model about where it runs, added to the engine's own instructions.
 pub const INSTRUCTIONS: &str = "You are running inside Triton Code, a terminal coding agent for UC San Diego's TritonAI gateway.";
+
+/// The conversation before anything is in it.
+fn first_log(setup: &Setup) -> Transcript {
+    let mut log = Transcript::new(setup.collapse);
+    log.model = setup.config.model.clone();
+    log
+}
 
 /// A running session.
 pub struct Session {
@@ -137,6 +153,7 @@ pub struct Session {
     pub(crate) logging_out: bool,
     pub(crate) customs: Customs,
     pub(crate) help: helpers::Helping,
+    pub(crate) team: team::Team,
     pub(crate) engine: Option<String>,
 }
 
@@ -148,11 +165,9 @@ pub fn shell_command(line: &str) -> Option<&str> {
 impl Session {
     /// A session that has not talked to the engine yet.
     pub fn new(setup: Setup) -> Session {
-        let mut log = Transcript::new(setup.collapse);
-        log.model = setup.config.model.clone();
         let (mode, model) = (setup.config.mode, setup.config.model.clone());
         Session {
-            log,
+            log: first_log(&setup),
             feed: FeedState::default(),
             mode,
             model,
@@ -176,6 +191,7 @@ impl Session {
             logging_out: false,
             customs: Customs::default(),
             help: helpers::Helping::default(),
+            team: team::Team::default(),
             engine: None,
         }
     }
@@ -200,11 +216,11 @@ impl Session {
 
     pub(crate) fn fresh(&mut self, link: &mut dyn Link) {
         let mut params = thread_start(&self.setup.cwd, self.mode, INSTRUCTIONS);
-        // With helper agents, the agent gets a tool to start one, unless the engine refused it before.
-        let tool = self.helper_tool().filter(|_| !self.help.refused);
-        self.help.tool = tool.is_some();
-        if let Some(tool) = tool {
-            params["dynamicTools"] = json!([tool]);
+        // The agent gets tools to start helpers and teammates, unless the engine refused them before.
+        let tools = self.own_tools();
+        self.help.tool = !tools.is_empty();
+        if !tools.is_empty() {
+            params["dynamicTools"] = Value::Array(tools);
         }
         let asked = link.request("thread/start", params);
         self.sent.insert(asked, Sent::Open { resumed: false });
@@ -217,7 +233,12 @@ impl Session {
 
     /// A line the user typed and sent.
     pub fn line(&mut self, link: &mut dyn Link, line: &str) {
-        if self.asks.is_empty() { self.route(link, line) } else { self.answer_line(link, line) }
+        if self.asks.is_empty() {
+            self.route(link, line)
+        } else {
+            self.answer_line(link, line)
+        }
+        self.team_pump(link);
     }
 
     /// Send a line where it belongs: a shell line, a slash command, or a message
@@ -260,6 +281,7 @@ impl Session {
 
     /// Start a turn. `shown` is what the conversation shows, `text` what the model gets.
     pub(crate) fn send(&mut self, link: &mut dyn Link, shown: &str, text: &str) {
+        self.heard();
         self.log.user(shown);
         self.start_turn(link, text);
     }
@@ -300,12 +322,18 @@ impl Session {
     }
 
     /// Escape or Ctrl+C: refuse the question being asked, or stop the running
-    /// turn and the helper agents. False when there was nothing to stop.
+    /// turn, the helper agents and the teammates' work. False when there was nothing to stop.
     pub fn stop(&mut self, link: &mut dyn Link) -> bool {
         if !self.asks.is_empty() {
             self.refuse(link);
             return true;
         }
+        let team = self.halt_team(link);
+        self.stop_own(link) || team
+    }
+
+    /// Stop the conversation's running turn and the helper agents. False when there was nothing to stop.
+    pub(crate) fn stop_own(&mut self, link: &mut dyn Link) -> bool {
         let helpers = self.halt_runs(link, true);
         let running = self.thread.clone().zip(self.feed.turn.clone()).filter(|_| self.busy);
         let Some((thread, turn)) = running else { return self.busy || helpers };

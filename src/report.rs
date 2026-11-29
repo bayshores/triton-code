@@ -73,14 +73,16 @@ pub fn status_text(status: &Status) -> String {
 
 /// /usage: the tokens used so far, and how full the conversation is.
 /// `context` is what the last request filled and how much the model can hold.
-pub fn usage_text(tokens: u64, context: Option<(u64, u64)>, helpers: u64) -> String {
+pub fn usage_text(tokens: u64, context: Option<(u64, u64)>, helpers: u64, teammates: u64) -> String {
     let full = match context {
         Some((filled, holds)) if holds > 0 => format!("{}% full ({} of {} tokens)", filled * 100 / holds, format_tokens(filled), format_tokens(holds)),
         _ => "not known yet".to_string(),
     };
     let mut rows = vec![("tokens used", format_tokens(tokens)), ("conversation", full), ("cost", "the gateway does not report one".to_string())];
-    if helpers > 0 {
-        rows.insert(1, ("helper agents", format!("{} more, in conversations of their own", format_tokens(helpers))));
+    for (name, tokens) in [("teammates", teammates), ("helper agents", helpers)] {
+        if tokens > 0 {
+            rows.insert(1, (name, format!("{} more, in conversations of their own", format_tokens(tokens))));
+        }
     }
     table(&rows)
 }

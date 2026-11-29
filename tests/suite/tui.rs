@@ -36,7 +36,8 @@ pub fn rig_view(name: &str, view: View) -> Rig {
     let home = temp_dir(name);
     let cwd = temp_dir(&format!("{name}-cwd")).to_string_lossy().into_owned();
     let config = Config { home: home.clone(), base_url: "https://gateway.test".to_string(), model: "api-glm-5.3".to_string(), mode: Mode::Auto, effort: None };
-    let setup = Setup { config, cwd: cwd.clone(), home: "/home/x".to_string(), utc_offset: 0, words: own_words(), live: true, collapse: Collapse::Looks };
+    let setup =
+        Setup { config, cwd: cwd.clone(), home: "/home/x".to_string(), utc_offset: 0, words: own_words(), live: true, team: true, collapse: Collapse::Looks };
     let (mut session, mut link) = (Session::new(setup), FakeLink::default());
     session.open(&mut link, "0.1.0", None, false);
     session.incoming(&mut link, Incoming::Answer { id: 2, outcome: Ok(json!({ "thread": { "id": "t1" } })) });

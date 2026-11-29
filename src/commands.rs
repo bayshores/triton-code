@@ -39,7 +39,7 @@ pub struct MenuItem {
 /// A command as listed: its name, what may follow it, and what it does.
 type Entry = (&'static str, &'static str, &'static str);
 
-const ENTRIES: [Entry; 24] = [
+const ENTRIES: [Entry; 26] = [
     ("help", "", "Show the commands and the keys"),
     ("model", "[name]", "Show or switch the model"),
     ("effort", "[level]", "Show or set how long the model thinks: low | high | default"),
@@ -51,6 +51,8 @@ const ENTRIES: [Entry; 24] = [
     ("hooks", "", "List the hooks of your plugins, and trust one so it runs"),
     ("agents", "", "List the helper agents your plugins bring"),
     ("agent", "<name> <task>", "Run a helper agent on one task; its report comes back here"),
+    ("team", "[name]", "List your teammates, or show one; /team stop <name> ends it"),
+    ("tell", "<name> <message>", "Write to a teammate"),
     ("resume", "[n]", "List saved conversations, or resume one"),
     ("compact", "", "Summarize the conversation to free up room"),
     ("status", "", "Show the model, the mode, the gateway and the folders"),

@@ -17,7 +17,7 @@ const CTX: Ctx = Ctx { theme: PLAIN, width: 90, cwd: Some("/work"), home: "/home
 
 pub(crate) fn setup(name: &str, mode: Mode, live: bool) -> Setup {
     let config = Config { home: temp_dir(name), base_url: "https://gateway.test".to_string(), model: "api-glm-5.3".to_string(), mode, effort: None };
-    Setup { config, cwd: "/work".to_string(), home: "/home/x".to_string(), utc_offset: 0, words: own_words(), live, collapse: Collapse::Looks }
+    Setup { config, cwd: "/work".to_string(), home: "/home/x".to_string(), utc_offset: 0, words: own_words(), live, team: false, collapse: Collapse::Looks }
 }
 
 /// A session whose conversation "t1" is open: request 1 listed the skills, request 2 opened it.

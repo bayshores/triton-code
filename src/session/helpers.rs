@@ -13,12 +13,13 @@ use crate::outcome::count;
 use crate::paths::clip_end;
 use crate::protocol::{Link, refusal, thread_start, turn_start};
 use crate::report::usage_text;
+use crate::team::is_tool;
 use crate::transcript::{Act, FileChange, Outcome, Step};
 
 /// How `/agent` is used.
 const USAGE: &str = "/agent <name> <task>   run a helper agent on one task\n/agents                list the helper agents";
-/// The most helpers at work at once; more wait for a free place.
-const LIMIT: usize = 3;
+/// The most helpers and teammates at work at once; more wait for a free place.
+pub(super) const LIMIT: usize = 3;
 /// The tool the agent starts a helper with.
 const TOOL: &str = "run_agent";
 /// What the model is told about the tool.
@@ -27,11 +28,11 @@ as this tool's result. It does not see this conversation: put everything it need
 /// The most characters of a report that are handed to the agent.
 const REPORT_LIMIT: usize = 20_000;
 /// Shown on a helper that waits for a free place.
-const WAITS: &str = "waits until another helper agent is done";
+const WAITS: &str = "waits for a free place";
 /// The first message of a helper the agent started: its task is in its instructions.
 const GIVEN: &str = "Do the task in your instructions.";
 /// Said once when the engine does not take the tool.
-const NO_TOOL: &str = "The engine did not take the tool that lets the agent start helper agents itself. /agent <name> <task> still works.";
+const NO_TOOL: &str = "The engine did not take the tools that let the agent start helpers and teammates itself. /agent <name> <task> still works.";
 
 /// A helper agent at work, or waiting for a free place.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,9 +70,9 @@ pub(crate) struct Helping {
     /// Reports of helpers the user ran, to be added to the conversation before the next message.
     reports: Vec<Value>,
     /// Conversations of helpers that are done; what the engine still says about them is ignored.
-    gone: Vec<String>,
+    pub(super) gone: Vec<String>,
     /// A helper the user started keeps the session busy.
-    own: bool,
+    pub(super) own: bool,
     /// The conversation was asked for with the tool.
     pub(crate) tool: bool,
     /// The engine did not take the tool.
@@ -103,12 +104,12 @@ fn text<'a>(value: &'a Value, name: &str) -> &'a str {
 }
 
 /// What a tool that Triton Code answers itself returned.
-fn tool_answer(text: &str, success: bool) -> Value {
+pub(super) fn tool_answer(text: &str, success: bool) -> Value {
     json!({ "contentItems": [{ "type": "inputText", "text": text }], "success": success })
 }
 
-/// True for the items that are something a helper does.
-fn is_step(item: &Value) -> bool {
+/// True for the items that are something a helper or a teammate does.
+pub(super) fn is_step(item: &Value) -> bool {
     matches!(text(item, "type"), "commandExecution" | "fileChange" | "mcpToolCall" | "webSearch")
 }
 
@@ -237,17 +238,32 @@ impl Session {
         }
         let before = self.asks.len();
         self.put_question(link, id, method, params);
-        let name = self.run_of(params).map(|index| self.help.runs[index].name.clone());
-        let grew = self.asks.len() > before;
-        if let Some((name, ask)) = name.zip(self.asks.back_mut().filter(|_| grew)) {
-            super::asks::name_card(&mut ask.card, &name);
+        if self.asks.len() > before {
+            self.name_asker(params);
         }
+    }
+
+    /// The dialog just added names the helper or the teammate that asks.
+    fn name_asker(&mut self, params: &Value) {
+        let helper = self.run_of(params).map(|index| self.help.runs[index].name.clone());
+        let mate = self.mate_asks(params);
+        let Some(ask) = self.asks.back_mut() else { return };
+        if let Some(name) = helper.as_ref().or(mate.as_ref()) {
+            super::asks::name_card(&mut ask.card, name);
+        }
+        ask.owner = mate;
     }
 
     /// The agent called the tool: start the helper it names, or say why not.
     fn tool_called(&mut self, link: &mut dyn Link, id: Value, params: &Value) {
+        if self.is_gone(params) {
+            return link.reply(&id, tool_answer("This agent was stopped.", false));
+        }
         let tool = text(params, "tool");
-        if tool != TOOL {
+        if is_tool(tool) {
+            return self.team_called(link, id, params);
+        }
+        if tool != TOOL || self.mate_of(params).is_some() {
             return link.reply(&id, tool_answer(&format!("Triton Code has no tool named {tool}."), false));
         }
         match self.called_run(params) {
@@ -275,10 +291,15 @@ impl Session {
         Ok(new_run(text(params, "callId"), helper, task, chosen, None))
     }
 
-    /// Open a conversation for each helper that waits, while fewer than three are at work.
-    fn pump(&mut self, link: &mut dyn Link) {
+    /// How many helpers and teammates are at work.
+    pub(super) fn working_agents(&self) -> usize {
+        self.help.runs.iter().filter(|run| run.started).count() + self.mates_working()
+    }
+
+    /// Open a conversation for each helper that waits, while fewer than three helpers and teammates are at work.
+    pub(super) fn pump(&mut self, link: &mut dyn Link) {
         let (cwd, mode) = (self.setup.cwd.clone(), self.mode);
-        let mut working = self.help.runs.iter().filter(|run| run.started).count();
+        let mut working = self.working_agents();
         for run in self.help.runs.iter_mut().filter(|run| !run.started && !run.stopped) {
             if working >= LIMIT {
                 self.log.change(&run.step, |shown| shown.progress = WAITS.to_string());
@@ -388,7 +409,7 @@ impl Session {
         self.pump(link);
         if self.help.own && !self.help.runs.iter().any(|run| run.call.is_none()) {
             (self.help.own, self.busy) = (false, false);
-            self.asks.clear();
+            self.asks.retain(|ask| ask.owner.is_some());
             self.release(link);
         }
     }
@@ -462,8 +483,8 @@ impl Session {
         self.help.runs.iter().find_map(of).unwrap_or_default()
     }
 
-    /// /usage: the tokens of the conversation, and of the helpers that are done.
+    /// /usage: the tokens of the conversation, of the helpers that are done, and of the teammates.
     pub(crate) fn usage(&self) -> String {
-        usage_text(self.feed.tokens, self.feed.context, self.help.tokens)
+        usage_text(self.feed.tokens, self.feed.context, self.help.tokens, self.team_tokens())
     }
 }

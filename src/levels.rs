@@ -130,7 +130,7 @@ pub fn pick(wanted: Wish, file: Wish, model: &str, effort: Option<&str>) -> Resu
     let (named, level) = (filled(wanted.model), filled(wanted.effort));
     if let Some(name) = named.filter(|name| *name != model && !helper_models().contains(name)) {
         let all = helper_models().join(", ");
-        return Err(format!("A helper agent cannot be given the model {name}. The models are: {all}."));
+        return Err(format!("An agent cannot be given the model {name}. The models are: {all}."));
     }
     let mut chosen = unasked(Wish { model: named.or(file.model), ..file }, model, effort);
     match level {

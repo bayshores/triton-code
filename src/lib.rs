@@ -44,6 +44,7 @@ pub mod screen;
 pub mod servers;
 pub mod session;
 pub mod table;
+pub mod team;
 pub mod theme;
 pub mod transcript;
 pub mod tui;

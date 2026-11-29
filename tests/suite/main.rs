@@ -46,6 +46,8 @@ mod screen;
 mod servers;
 mod session;
 mod table;
+mod team;
+mod teams;
 mod theme;
 mod transcript;
 mod tui;
