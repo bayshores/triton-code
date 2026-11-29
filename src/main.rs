@@ -356,7 +356,7 @@ fn live_event(event: Event, tui: &mut Tui, session: &mut Session, engine: &mut E
                 tui.mouse(mouse, at, session, engine, now_ms());
             }
         }
-        Event::Terminal(TermEvent::Paste(text)) => tui.paste(&text),
+        Event::Terminal(TermEvent::Paste(text)) => tui.paste(&text, session, now_ms()),
         Event::Terminal(TermEvent::Resize(..)) => tui.resized(),
         Event::Models(models) => session.models_listed(models),
         Event::LoggedOut(name, outcome) => session.logged_out(engine, &name, outcome),

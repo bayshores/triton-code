@@ -197,9 +197,24 @@ pub enum State {
     Held,
     /// It has nothing to do.
     Idle,
+    /// A helper that has done what it was asked.
+    Done,
+    /// A helper whose last turn failed.
+    Failed,
+    /// A helper whose last turn was stopped.
+    Stopped,
 }
 
 impl State {
+    /// The state a turn that ended this way leaves a helper in.
+    pub fn after(status: &str) -> State {
+        match status {
+            "completed" => State::Done,
+            "interrupted" => State::Stopped,
+            _ => State::Failed,
+        }
+    }
+
     /// The state in words.
     pub fn word(self) -> &'static str {
         match self {
@@ -209,8 +224,22 @@ impl State {
             State::Queued => "waiting for a free place",
             State::Held => "waiting for a message from you",
             State::Idle => "idle",
+            State::Done => "done",
+            State::Failed => "failed",
+            State::Stopped => "stopped",
         }
     }
+}
+
+/// A helper or a teammate, as the interface lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    /// No other agent has this number.
+    pub id: u64,
+    /// No other agent has this name.
+    pub name: String,
+    /// What it is doing.
+    pub state: State,
 }
 
 /// One teammate in the list of `/team`.

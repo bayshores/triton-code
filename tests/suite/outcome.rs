@@ -110,3 +110,13 @@ fn a_helper_agent_s_step_names_the_helper_and_its_task() {
     let shown = Shown { cwd: None, home: "/home/x", room: 60, all: false };
     assert_eq!((step_name(&step.act), step_argument(&step, &shown)), ("Agent", "code-explorer: map the code".to_string()));
 }
+
+#[test]
+fn a_long_answer_to_a_question_is_wrapped_so_all_of_it_can_be_read() {
+    let words = "word ".repeat(30);
+    let step = with_result(Step::new("1", Act::Ask, "Layout"), &format!("Which layout?\n  → {words}end"), false);
+    let rows = outcome_lines(&step, &Shown { room: 40, ..SHOWN });
+    assert!(rows.iter().all(|row| row.chars().count() <= 40), "{rows:#?}");
+    assert_eq!((rows[0].as_str(), rows.join(" ").matches("word").count()), ("Which layout?", 30));
+    assert!(rows[1].starts_with("  → word") && rows[2].starts_with("    word") && rows[rows.len() - 1].ends_with("end"), "{rows:#?}");
+}

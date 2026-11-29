@@ -228,9 +228,10 @@ impl Session {
         self.note("Fresh conversation started.");
     }
 
-    /// Leave the conversation: its team ends with it.
+    /// Leave the conversation: its agents end with it.
     fn start_over(&mut self, link: &mut dyn Link) {
-        self.end_team(link);
+        self.end_agents(link);
+        self.help.reports.clear();
         self.log.clear();
         self.thread = None;
         self.plan.clear();

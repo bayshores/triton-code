@@ -3,6 +3,7 @@
 
 use crate::paths::{clip_end, clip_start, display_path};
 use crate::transcript::{Act, ChangeKind, FileChange, Step};
+use crate::width::wrap_words;
 
 /// Where paths are shown from, and how much room a line has.
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +43,7 @@ pub fn step_name(act: &Act) -> &'static str {
         Act::Tool { .. } => "Tool",
         Act::Web { .. } => "Web",
         Act::Agent { .. } => "Agent",
+        Act::Ask => "Question",
     }
 }
 
@@ -90,8 +92,18 @@ pub fn outcome_lines(step: &Step, shown: &Shown) -> Vec<String> {
     match known_outcome(&step.act, lines.len()) {
         Some(known) => vec![known],
         None if lines.is_empty() => vec!["no output".to_string()],
+        // Every answer the user gave stays readable.
+        None if step.act == Act::Ask => lines.iter().flat_map(|line| wrapped(line, shown.room)).collect(),
         None => first_rows(&lines, shown),
     }
+}
+
+/// A row of an answered question, wrapped; what runs over continues further in.
+fn wrapped(line: &str, room: usize) -> Vec<String> {
+    let words = line.trim_start();
+    let indent = line.len() - words.len();
+    let rows = wrap_words(words, room.saturating_sub(indent + 2).max(10), 0);
+    rows.split('\n').enumerate().map(|(row, text)| format!("{}{text}", " ".repeat(indent + if row == 0 { 0 } else { 2 }))).collect()
 }
 
 /// Steps whose raw result is noise: say what happened instead.

@@ -193,3 +193,54 @@ fn watching_a_teammate_shows_its_conversation_live_until_q_or_until_it_is_gone()
     rig.session.line(&mut rig.link, "/team stop ada");
     rig.row_of("Stopped ada.");
 }
+
+/// The command's first row and eleven more.
+fn long_command() -> String {
+    (1..=12).map(|number| format!("echo step{number}")).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn a_click_cannot_answer_a_question_that_has_just_appeared() {
+    let mut rig = rig_view("full-click-guard", View::Fullscreen);
+    rig.start_turn();
+    rig.ask();
+    let row = rig.row_of("1. Yes");
+    rig.tui.mouse(Mouse::Down, Spot { row, col: 5 }, &mut rig.session, &mut rig.link, rig.now);
+    rig.tui.mouse(Mouse::Up, Spot { row, col: 5 }, &mut rig.session, &mut rig.link, rig.now);
+    assert!(rig.link.replies.is_empty(), "a click answered a question that had just appeared");
+    rig.click(row, 5);
+    assert_eq!(rig.link.replies.len(), 1);
+}
+
+#[test]
+fn a_short_screen_keeps_what_is_asked_and_cuts_the_end_of_the_preview() {
+    let mut rig = rig_view("full-short", View::Fullscreen);
+    rig.start_turn();
+    rig.ask_command(9, &long_command());
+    let rows = rig.screen().1;
+    for wanted in ["Run command", "echo step1", "more line", "Run this command?", "1. Yes", "2. No"] {
+        assert!(rows.iter().any(|row| row.contains(wanted)), "{wanted}: {rows:#?}");
+    }
+}
+
+#[test]
+fn a_click_on_a_choice_picks_it_and_one_meant_for_a_question_that_is_gone_does_nothing() {
+    let mut rig = rig_view("full-click-quiz", View::Fullscreen);
+    rig.start_turn();
+    rig.ask_command(9, "touch a");
+    rig.ask_command(10, "rm a");
+    let row = rig.row_of("1. Yes");
+    rig.session.answer(&mut rig.link, 0);
+    rig.click(row, 5);
+    assert_eq!(rig.link.replies.len(), 1, "the frame on screen showed the first question");
+    let row = rig.row_of("1. Yes");
+    rig.click(row, 5);
+    assert_eq!(rig.link.replies[1].0, json!(10));
+    let option = |label: &str| json!({ "label": label, "description": "x" });
+    let asked = json!({ "questions": [{ "header": "h", "question": "Which?", "options": [option("One"), option("Two")] }] });
+    let params = json!({ "threadId": "t1", "turnId": "u1", "callId": "q1", "tool": "ask_user", "arguments": asked });
+    rig.session.incoming(&mut rig.link, triton_code::protocol::Incoming::Ask { id: json!(60), method: "item/tool/call".to_string(), params });
+    let row = rig.row_of("2. Two");
+    rig.click(row, 5);
+    assert!(rig.link.replies[2].1["contentItems"][0]["text"].as_str().is_some_and(|text| text.contains("Two")));
+}

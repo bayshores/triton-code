@@ -65,6 +65,8 @@ pub enum Act {
         /// The helper's name.
         name: String,
     },
+    /// Questions put to the user; their headers are the step's `command`.
+    Ask,
 }
 
 impl Act {

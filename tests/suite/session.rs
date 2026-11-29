@@ -169,7 +169,8 @@ fn a_question_s_pick_goes_back_under_the_question_s_id_and_leaving_it_stops_the_
     let (mut session, mut link) = open("session-question", Mode::Plan);
     session.line(&mut link, "plan it");
     play(&mut session, &mut link, "plan", "item/tool/requestUserInput");
-    assert_eq!(session.asking().expect("a question").title, "Output");
+    let quiz = session.asking().and_then(|card| card.quiz.as_ref()).expect("a question");
+    assert_eq!(quiz.questions[0].header, "Output");
     session.line(&mut link, "2");
     assert_eq!(link.replies, [(json!(7), json!({ "answers": { "output_format": { "answers": ["TSV bytes + path"] } } }))]);
     play(&mut session, &mut link, "plan", "item/tool/requestUserInput");

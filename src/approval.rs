@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::args::Mode;
+use crate::ask::Quiz;
 use crate::feed::unwrap_command;
 use crate::outcome::{Shown, count, step_argument, step_name};
 use crate::paths::{clip_end, display_path};
@@ -59,6 +60,8 @@ pub struct Card {
     pub note: String,
     /// Preview rows: a command, or a plan.
     pub body: Vec<String>,
+    /// How many lines `body` leaves out; its last row then says so.
+    pub left_out: usize,
     /// For a change: the files, with their lines.
     pub files: Vec<FileChange>,
     /// The question.
@@ -75,6 +78,8 @@ pub struct Card {
     pub always: Option<Value>,
     /// For an answer that is typed, not picked: what to type. Empty otherwise.
     pub entry: String,
+    /// For questions the agent asks: them and the answers so far.
+    pub quiz: Option<Quiz>,
 }
 
 const PREVIEW_ROWS: usize = 10;
@@ -84,7 +89,7 @@ pub(crate) fn card(kind: CardKind, title: &str, question: &str) -> Card {
     let (summary, title, question) = (String::new(), title.to_string(), question.to_string());
     let (body, files, options, answers, details) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (note, subject, entry) = (String::new(), String::new(), String::new());
-    Card { summary, kind, title, note, body, files, question, subject, options, answers, details, always: None, entry }
+    Card { summary, kind, title, note, body, left_out: 0, files, question, subject, options, answers, details, always: None, entry, quiz: None }
 }
 
 fn text<'a>(value: &'a Value, name: &str) -> &'a str {
@@ -97,7 +102,7 @@ pub fn command_card(params: &Value) -> Card {
     let mut made = card(CardKind::Command, "Run command", "Run this command?");
     made.summary = format!("Run {}", clip_end(&command.split_whitespace().collect::<Vec<_>>().join(" "), 400));
     made.note = clip_end(text(params, "reason"), 200);
-    made.body = capped(command.lines().map(str::to_string).collect());
+    set_body(&mut made, command.lines().map(str::to_string).collect());
     let offered = params["availableDecisions"].as_array().cloned().unwrap_or_else(|| vec![json!("accept")]);
     for decision in &offered {
         let (option, answer) = match decision.as_str() {
@@ -158,7 +163,7 @@ pub fn tool_card(params: &Value) -> Card {
     made.summary = format!("Tool {server}.{tool}");
     made.note = clip_end(text(meta, "tool_description"), 200);
     made.subject = tool.to_string();
-    made.body = capped(tool_input(&meta["tool_params"]));
+    set_body(&mut made, tool_input(&meta["tool_params"]));
     let kept = |word: &str| meta["persist"].as_array().is_some_and(|kinds| kinds.iter().any(|kind| kind == word));
     let offers = [
         (true, "Yes", Answer::Once),
@@ -200,20 +205,12 @@ pub fn plan_card(plan: &str) -> Card {
     made
 }
 
-/// One question from the agent as a dialog: its options by number, and a way to answer freely.
-pub fn question_card(question: &Value, index: usize, total: usize) -> Card {
-    let empty = Vec::new();
-    let options = question["options"].as_array().unwrap_or(&empty);
-    let header = text(question, "header");
-    let mut made = card(CardKind::Question, if header.is_empty() { "Question" } else { header }, text(question, "question"));
-    made.summary = made.question.clone();
-    made.note = if total > 1 { format!("Question {} of {total}", index + 1) } else { String::new() };
-    made.options = options.iter().map(|option| text(option, "label").to_string()).collect();
-    made.details = options.iter().map(|option| text(option, "description").to_string()).collect();
-    made.answers = vec![Answer::Pick; options.len()];
-    made.options.push("None of these (say it in your own words next)".to_string());
-    made.details.push(String::new());
-    made.answers.push(Answer::No);
+/// The dialog for questions the agent asks. What it shows of them is read from the quiz it holds.
+pub fn quiz_card(quiz: Quiz) -> Card {
+    let first = quiz.questions.first().map_or("", |question| question.words.as_str()).to_string();
+    let mut made = card(CardKind::Question, "Question", &first);
+    made.summary = first;
+    made.quiz = Some(quiz);
     made
 }
 
@@ -230,18 +227,12 @@ pub fn decision_reply(made: &Card, answer: Answer) -> Option<Value> {
     Some(json!({ "decision": decision }))
 }
 
-/// What the engine is sent for answered questions: each question's id with the label picked.
-pub fn question_reply(picked: &[(String, String)]) -> Value {
-    let answers: serde_json::Map<String, Value> = picked.iter().map(|(id, label)| (id.clone(), json!({ "answers": [label] }))).collect();
-    json!({ "answers": answers })
-}
-
-/// Keep a preview short; say how much was left out.
-fn capped(mut lines: Vec<String>) -> Vec<String> {
-    let more = lines.len().saturating_sub(PREVIEW_ROWS);
-    if more > 0 {
+/// Give the card its preview, kept short, saying how much was left out.
+fn set_body(card: &mut Card, mut lines: Vec<String>) {
+    card.left_out = lines.len().saturating_sub(PREVIEW_ROWS);
+    if card.left_out > 0 {
         lines.truncate(PREVIEW_ROWS);
-        lines.push(crate::outcome::more_lines(more));
+        lines.push(crate::outcome::more_lines(card.left_out));
     }
-    lines
+    card.body = lines;
 }

@@ -110,3 +110,55 @@ fn when_piped_input_ends_the_session_refuses_what_is_asked_and_leaves_once_idle(
     assert!(session.done);
     assert_eq!(drawn(&mut plain, &session), "\n");
 }
+
+fn asked(questions: &[serde_json::Value]) -> triton_code::approval::Card {
+    let quiz = triton_code::ask::Quiz::from_tool(&json!({ "questions": questions })).expect("good questions");
+    triton_code::approval::quiz_card(quiz)
+}
+
+fn question(header: &str, many: bool) -> serde_json::Value {
+    let option = |label: &str| json!({ "label": label, "description": format!("About {label}.") });
+    json!({ "header": header, "question": format!("Which {header}?"), "options": [option("One"), option("Two")], "multi_select": many })
+}
+
+#[test]
+fn a_question_is_a_numbered_list_and_says_what_can_be_typed() {
+    let one = approval_prompt(&asked(&[question("size", false)]), &PLAIN);
+    let expected = "\n Question · size\n Which size?\n   1. One · About One.\n   2. Two · About Two.\n type a number, or your own answer › ";
+    assert_eq!(one, expected);
+    let many = approval_prompt(&asked(&[question("checks", true)]), &PLAIN);
+    assert!(many.ends_with("\n type numbers with commas between them, or your own answer › "), "{many}");
+}
+
+#[test]
+fn several_questions_are_counted_and_end_with_what_will_be_sent() {
+    let mut card = asked(&[question("size", false), question("color", false)]);
+    assert!(approval_prompt(&card, &PLAIN).starts_with("\n Question 1 of 2 · size\n"));
+    let quiz = card.quiz.as_mut().expect("questions");
+    quiz.pick(1);
+    quiz.pick(0);
+    let expected = "\n Send these answers?\n   size: Two\n   color: One\n   1. Send answers\n   2. Go back\n type 1 or 2 › ";
+    assert_eq!(approval_prompt(&card, &PLAIN), expected);
+}
+
+#[test]
+fn a_preview_is_shown_under_its_choice() {
+    let with = json!({ "label": "Box", "description": "A box.", "preview": "+--+" });
+    let card = asked(&[json!({ "header": "h", "question": "Which?", "options": [with, { "label": "None", "description": "No box." }] })]);
+    assert!(approval_prompt(&card, &PLAIN).contains("\n   1. Box · A box.\n        +--+\n   2. None"));
+}
+
+#[test]
+fn a_hidden_answer_is_typed_unseen_and_the_terminal_shows_text_again_afterwards() {
+    let (mut session, mut link) = session("plain-secret");
+    session.incoming(&mut link, Incoming::Answer { id: 2, outcome: Ok(json!({ "thread": { "id": "t1" } })) });
+    let asked = json!({ "id": "t", "header": "Token", "question": "Paste the token.", "isSecret": true });
+    let params = json!({ "itemId": "q", "questions": [asked] });
+    session.incoming(&mut link, Incoming::Ask { id: json!(4), method: "item/tool/requestUserInput".to_string(), params });
+    let mut plain = Plain::default();
+    assert!(drawn(&mut plain, &session).ends_with(" type the answer (hidden) › \u{1b}[8m"));
+    plain.typed();
+    session.line(&mut link, "s3cret");
+    let after = drawn(&mut plain, &session);
+    assert!(after.starts_with("\u{1b}[28m") && !after.contains("s3cret"), "{after:?}");
+}

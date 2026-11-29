@@ -1,20 +1,21 @@
 //! The input area at the bottom of the screen. From the top: messages waiting
 //! their turn, the working row while the agent works, a rule, the input, a rule,
 //! then the status row and the mode row. The command, skill and file lists open
-//! above the top rule; the key list takes the place of the two bottom rows; an
-//! approval takes the place of everything.
+//! above the top rule; the key list takes the place of the two bottom rows; a
+//! dialog takes the place of everything.
 
-use crate::approval::{Card, CardKind};
+use crate::approval::Card;
 use crate::args::Mode;
 use crate::commands::{MenuItem, command_list};
+use crate::dialog::dialog_dock;
 use crate::look::{PROMPT, SENT, WAVE_FRAMES};
 use crate::modes::mode_look;
-use crate::outcome::{format_tokens, more_lines};
+use crate::outcome::format_tokens;
 use crate::paths::clip_start;
-use crate::rows::{Ctx, change_preview};
+use crate::rows::Ctx;
 use crate::team::summary;
 use crate::theme::Tone;
-use crate::width::{char_width, clip_width, text_width, wrap_text, wrap_words};
+use crate::width::{char_width, clip_width, text_width};
 
 /// What the input area shows.
 #[derive(Clone, Copy, Debug)]
@@ -65,6 +66,10 @@ pub struct DockState<'a> {
     pub skills: &'a [MenuItem],
     /// Files offered for the "@" mention being typed; empty when there is none.
     pub files: &'a [String],
+    /// The most rows a dialog may take; 0 for no limit.
+    pub rows: usize,
+    /// Typing went to the message box, so an arrow comes before the dialog takes an answer.
+    pub locked: bool,
 }
 
 /// Where a character of the input is drawn.
@@ -87,9 +92,20 @@ pub struct ListSpan {
     pub count: usize,
 }
 
+/// The rows one answer of a dialog is drawn on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Area {
+    /// The first row.
+    pub top: usize,
+    /// How many rows.
+    pub count: usize,
+    /// Which answer, counted from the first.
+    pub row: usize,
+}
+
 /// Lines to draw, and where the cursor goes (row within the lines, column).
 /// For clicks: where the open list is, where each input position is, and the
-/// first row of each approval answer.
+/// rows of each answer of a dialog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dock {
     /// The rows, top to bottom.
@@ -100,17 +116,17 @@ pub struct Dock {
     pub col: usize,
     /// The open list, when there is one.
     pub list: Option<ListSpan>,
-    /// The input's first row and the place of each character; empty in an approval.
+    /// The input's first row and the place of each character; empty in a dialog where nothing is typed.
     pub input: (usize, Vec<Spot>),
-    /// The first row of each answer of an approval.
-    pub answers: Vec<usize>,
+    /// The rows of each answer of a dialog.
+    pub answers: Vec<Area>,
+    /// Which dialog this is, so a click cannot answer one that took its place; 0 when there is none.
+    pub serial: u64,
 }
 
-/// The most rows of preview an approval shows.
-const BODY_ROWS: usize = 14;
 /// The most list rows shown at once.
 const LIST_ROWS: usize = 6;
-const POINTER: &str = "▸";
+pub(crate) const POINTER: &str = "▸";
 const HELP_COLUMN: usize = 30;
 const KEY_HELP: [(&str, &str); 14] = [
     ("/", "commands"),
@@ -152,7 +168,7 @@ pub fn list_matches(text: &str, extras: &[MenuItem]) -> Vec<MenuItem> {
 pub fn build_dock(state: &DockState, ctx: &Ctx) -> Dock {
     let room = ctx.width.max(20);
     if let Some(card) = state.asking {
-        return approval_dock(card, state, room, ctx);
+        return dialog_dock(card, state, room, ctx);
     }
     let shell = state.chars.first() == Some(&'!');
     let mut lines = queued_rows(state.queued, room, ctx);
@@ -170,11 +186,11 @@ pub fn build_dock(state: &DockState, ctx: &Ctx) -> Dock {
     lines.push(rule);
     lines.extend(below_rows(state, room, ctx));
     let at = spots[state.cursor.min(state.chars.len())];
-    Dock { lines, row: top + at.row, col: at.col, list, input: (top, spots), answers: Vec::new() }
+    Dock { lines, row: top + at.row, col: at.col, list, input: (top, spots), answers: Vec::new(), serial: 0 }
 }
 
 /// The rows of the input, the first with the prompt in its color.
-fn prompted(rows: &[String], prompt: &str) -> Vec<String> {
+pub(crate) fn prompted(rows: &[String], prompt: &str) -> Vec<String> {
     rows.iter().enumerate().map(|(index, row)| if index == 0 { format!("{prompt}{}", row.trim_start_matches(PROMPT)) } else { row.clone() }).collect()
 }
 
@@ -297,102 +313,6 @@ fn help_rows(room: usize, ctx: &Ctx) -> Vec<String> {
     let cells: Vec<String> = KEY_HELP.iter().map(cell).collect();
     let row = |cells: &[String]| ctx.theme.paint(Tone::Grey, &clip_width(&format!("  {}", cells.concat().trim_end()), room));
     cells.chunks(columns).map(row).collect()
-}
-
-/// The approval: a rule, what the action is, a preview between dashed rules, the question and the answers.
-fn approval_dock(card: &Card, state: &DockState, room: usize, ctx: &Ctx) -> Dock {
-    let (theme, choice) = (&ctx.theme, state.choice);
-    let mut lines = approval_head(card, room, ctx);
-    lines.extend(question_rows(card, room, ctx));
-    if !card.entry.is_empty() {
-        return entry_dock(card, state, lines, room, ctx);
-    }
-    let mut answers = Vec::new();
-    for (index, label) in card.options.iter().enumerate() {
-        answers.push(lines.len());
-        let detail = card.details.get(index).map_or("", String::as_str);
-        lines.extend(answer_rows(label, detail, index, index == choice, room, ctx));
-    }
-    lines.push(String::new());
-    lines.push(theme.paint(Tone::Grey, &clip_width(" ↑↓ choose · enter confirm · 1-9 pick · esc says no", room)));
-    let row = answers.get(choice.min(answers.len().saturating_sub(1))).copied().unwrap_or(0);
-    Dock { lines, row, col: 0, list: None, input: (0, Vec::new()), answers }
-}
-
-/// A field whose answer is typed: what to type, the line being typed, and the keys.
-fn entry_dock(card: &Card, state: &DockState, mut lines: Vec<String>, room: usize, ctx: &Ctx) -> Dock {
-    let grey = |text: &str| ctx.theme.paint(Tone::Grey, text);
-    lines.extend(wrap_words(&card.entry, room.saturating_sub(2).max(10), 0).split('\n').map(|row| grey(&format!(" {row}"))));
-    let (rows, spots) = layout_input(state.chars, room, 0);
-    let top = lines.len();
-    lines.extend(prompted(&rows, &ctx.theme.paint(Tone::Accent, PROMPT)));
-    lines.push(String::new());
-    lines.push(grey(&clip_width(" enter confirm · esc cancels the form", room)));
-    let at = spots[state.cursor.min(state.chars.len())];
-    Dock { lines, row: top + at.row, col: at.col, list: None, input: (top, spots), answers: Vec::new() }
-}
-
-/// The top of an approval: a rule, the heading, the grey line under it, and the preview between dashed rules.
-fn approval_head(card: &Card, room: usize, ctx: &Ctx) -> Vec<String> {
-    let theme = &ctx.theme;
-    let word = if card.kind == CardKind::Form { "answer" } else { "approve" };
-    let rule = format!("── {word} {}", "─".repeat(room.saturating_sub(word.len() + 4)));
-    let mut lines = vec![String::new(), theme.paint(Tone::Warn, &rule), format!(" {}", theme.paint(Tone::Bold, &clip_width(&card.title, room - 2)))];
-    if !card.note.is_empty() {
-        lines.push(format!(" {}", theme.paint(Tone::Grey, &clip_width(&card.note, room - 2))));
-    }
-    let preview = preview_rows(card, room, ctx);
-    if !preview.is_empty() {
-        let dashes = theme.paint(Tone::Faint, &"╌".repeat(room));
-        lines.push(dashes.clone());
-        lines.extend(preview);
-        lines.push(dashes);
-    }
-    lines
-}
-
-/// The question, wrapped, with the file it names in bold.
-fn question_rows(card: &Card, room: usize, ctx: &Ctx) -> Vec<String> {
-    let bold = |row: &str| match row.rfind(&card.subject) {
-        Some(at) if !card.subject.is_empty() => format!(" {}{}{}", &row[..at], ctx.theme.paint(Tone::Bold, &card.subject), &row[at + card.subject.len()..]),
-        _ => format!(" {row}"),
-    };
-    wrap_words(&card.question, room.saturating_sub(2).max(10), 0).split('\n').map(bold).collect()
-}
-
-/// What the action will do: the lines of a change, or the rows the card holds.
-/// A plan is not repeated: the conversation above shows it whole.
-fn preview_rows(card: &Card, room: usize, ctx: &Ctx) -> Vec<String> {
-    let rows: Vec<String> = match card.kind {
-        CardKind::Plan => Vec::new(),
-        CardKind::Change => change_preview(&card.files, ctx),
-        _ => card.body.iter().flat_map(|row| body_rows(row, room)).collect(),
-    };
-    let more = rows.len().saturating_sub(BODY_ROWS);
-    let cut = (more > 0).then(|| ctx.theme.paint(Tone::Grey, &more_lines(more)));
-    rows.into_iter().take(BODY_ROWS).chain(cut).map(|row| format!(" {row}")).collect()
-}
-
-/// A preview row; a long one wraps and continues further in.
-fn body_rows(row: &str, room: usize) -> Vec<String> {
-    let pieces = wrap_text(&row.replace('\t', "  "), room.saturating_sub(6).max(10));
-    pieces.into_iter().enumerate().map(|(index, piece)| format!("{}{piece}", if index == 0 { " " } else { "   " })).collect()
-}
-
-/// One numbered answer; a long one wraps under its own text, and what there is
-/// to say about it follows in grey. The chosen one has the pointer.
-fn answer_rows(label: &str, detail: &str, index: usize, chosen: bool, room: usize, ctx: &Ctx) -> Vec<String> {
-    let theme = &ctx.theme;
-    let wide = room.saturating_sub(7).max(10);
-    let lit = |text: &str| if chosen { theme.paint(Tone::Info, text) } else { text.to_string() };
-    let number = theme.paint(Tone::Grey, &format!("{}.", index + 1));
-    let first = |text: &str| format!(" {} {number} {}", lit(if chosen { POINTER } else { " " }), lit(text));
-    let label = wrap_words(label, wide, 0);
-    let mut rows: Vec<String> = label.split('\n').enumerate().map(|(row, text)| if row == 0 { first(text) } else { format!("      {}", lit(text)) }).collect();
-    if !detail.is_empty() {
-        rows.extend(wrap_words(detail, wide, 0).split('\n').map(|text| format!("      {}", theme.paint(Tone::Grey, text))));
-    }
-    rows
 }
 
 /// The input as rows after the two-column prompt, wrapped between words, and

@@ -1,6 +1,6 @@
 //! The full-screen frame, what a click lands on, and selections.
 
-use triton_code::dock::{Dock, ListSpan, Spot};
+use triton_code::dock::{Area, Dock, ListSpan, Spot};
 use triton_code::rows::Laid;
 use triton_code::theme::PLAIN;
 use triton_code::view::{Hit, Scroll, Selection, full_frame, hit_test, selected_text, with_selection};
@@ -15,7 +15,7 @@ fn laid(count: usize) -> Laid {
 
 fn dock() -> Dock {
     let spots = vec![Spot { row: 0, col: 2 }, Spot { row: 0, col: 3 }, Spot { row: 0, col: 4 }];
-    Dock { lines: lines(&["", "rule", "ψ ab", "rule", "status"]), row: 2, col: 4, list: None, input: (2, spots), answers: Vec::new() }
+    Dock { lines: lines(&["", "rule", "ψ ab", "rule", "status"]), row: 2, col: 4, list: None, input: (2, spots), answers: Vec::new(), serial: 0 }
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn a_click_lands_on_an_item_the_input_a_list_row_or_an_answer() {
     assert_eq!(hit_test(&frame, 6, 0), Some(Hit::List(4)));
     let asking = Dock {
         lines: lines(&["", "rule", "title", "question", "1. yes", "2. no", "   more", "", "foot"]),
-        answers: vec![4, 5],
+        answers: vec![Area { top: 4, count: 1, row: 0 }, Area { top: 5, count: 2, row: 1 }],
         input: (0, Vec::new()),
         ..dock()
     };

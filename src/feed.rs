@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+use crate::ask;
 use crate::team::is_tool;
 use crate::theme::Tone;
 use crate::transcript::{Act, ChangeKind, FileChange, Outcome, Step, Transcript};
@@ -146,10 +147,25 @@ fn finish_step(item: &Value, log: &mut Transcript) {
     let failed = status == "failed" || item["success"] == false || item["exitCode"].as_i64().is_some_and(|code| code != 0);
     let said = match text(item, "type") {
         "mcpToolCall" => tool_text(item),
-        "dynamicToolCall" => item["contentItems"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        "dynamicToolCall" => own_text(item),
         _ => text(item, "aggregatedOutput").to_string(),
     };
     log.result(&id, Outcome { text: said, failed });
+}
+
+/// What one of Triton Code's own tools answered; for questions, what was asked and answered.
+/// When a question is left, the engine may give up on the call before the reply reaches it,
+/// and then it reports no answer at all.
+fn own_text(item: &Value) -> String {
+    let parts = item["contentItems"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str());
+    let said = parts.collect::<Vec<_>>().join("\n");
+    if item["tool"] != ask::TOOL {
+        return said;
+    }
+    if said.is_empty() && item["success"] != true {
+        return ask::DECLINED.to_string();
+    }
+    ask::answered(&said).unwrap_or(said)
 }
 
 /// What the engine reports for a tool of an MCP server the user said no to.
@@ -181,10 +197,14 @@ fn step_of(item: &Value) -> Option<Step> {
     }
 }
 
-/// A tool Triton Code answers itself: one of a team's, shown with whom it is about, or the one that starts a
-/// helper agent, shown with its name, and its task as the step's command.
+/// A tool Triton Code answers itself: the one that asks the user, shown with the headers of its questions;
+/// one of a team's, shown with whom it is about; or the one that starts a helper agent, shown with its
+/// name, and its task as the step's command.
 fn own_step(id: &str, item: &Value) -> Step {
     let (tool, given) = (text(item, "tool"), &item["arguments"]);
+    if tool == ask::TOOL {
+        return Step::new(id, Act::Ask, &ask::headers(given));
+    }
     if is_tool(tool) {
         let about = given["name"].as_str().or(given["to"].as_str()).unwrap_or_default();
         return Step::new(id, Act::Tool { name: format!("{tool} {about}") }, "");

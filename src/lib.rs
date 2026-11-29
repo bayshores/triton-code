@@ -5,6 +5,8 @@
 pub mod ansi;
 pub mod approval;
 pub mod args;
+pub mod ask;
+pub mod ask_view;
 pub mod branch;
 pub mod browser;
 pub mod clipboard;
@@ -12,6 +14,7 @@ pub mod clock;
 pub mod commands;
 pub mod config;
 pub mod custom;
+pub mod dialog;
 pub mod dock;
 pub mod editor;
 pub mod engine;

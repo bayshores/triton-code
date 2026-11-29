@@ -54,6 +54,10 @@ impl Rig {
         self.key(Key::plain(press));
     }
 
+    pub fn paste(&mut self, text: &str) {
+        self.tui.paste(text, &self.session, self.now);
+    }
+
     pub fn kind(&mut self, text: &str) {
         text.chars().for_each(|character| self.press(Press::Char(character)));
     }
@@ -66,15 +70,21 @@ impl Rig {
         self.session.incoming(&mut self.link, Incoming::Notice { method: method.to_string(), params });
     }
 
-    fn start_turn(&mut self) {
+    pub fn start_turn(&mut self) {
         self.kind("go");
         self.press(Press::Return);
         self.notice("turn/started", json!({ "turn": { "id": "u1" } }));
     }
 
-    fn ask(&mut self) {
-        let params = json!({ "itemId": "c1", "command": "/bin/zsh -lc 'touch a'", "availableDecisions": ["accept", "cancel"] });
-        self.session.incoming(&mut self.link, Incoming::Ask { id: json!(9), method: "item/commandExecution/requestApproval".to_string(), params });
+    pub fn ask(&mut self) {
+        self.ask_command(9, "touch a");
+    }
+
+    /// The engine asks to run `command`, as its request `id`.
+    pub fn ask_command(&mut self, id: u64, command: &str) {
+        let command = format!("/bin/zsh -lc '{command}'");
+        let params = json!({ "itemId": "c1", "command": command, "availableDecisions": ["accept", "cancel"] });
+        self.session.incoming(&mut self.link, Incoming::Ask { id: json!(id), method: "item/commandExecution/requestApproval".to_string(), params });
     }
 
     /// The agent starts the teammate ada; its conversation "m1" is open and its turn runs.
@@ -160,7 +170,10 @@ fn a_digit_picks_an_answer_escape_says_no_and_other_keys_do_nothing() {
     rig.lines();
     rig.now += 600;
     rig.kind("x7");
-    assert!(rig.link.replies.is_empty());
+    rig.kind("2");
+    assert!(rig.link.replies.is_empty(), "what was typed went to the message box, so an arrow comes first");
+    rig.press(Press::Down);
+    rig.now += 600;
     rig.kind("2");
     assert_eq!(rig.link.replies[0].1, json!({ "decision": "cancel" }));
     rig.ask();
@@ -168,7 +181,7 @@ fn a_digit_picks_an_answer_escape_says_no_and_other_keys_do_nothing() {
     rig.now += 600;
     rig.press(Press::Escape);
     assert_eq!(rig.link.replies[1].1, json!({ "decision": "cancel" }));
-    assert_eq!(rig.tui.editor.text(), "");
+    assert_eq!(rig.tui.editor.text(), "x72");
 }
 
 #[test]
@@ -308,17 +321,17 @@ fn a_typed_field_takes_the_keys_return_sends_the_answer_and_what_was_being_typed
         json!({ "type": "object", "properties": { "name": { "type": "string", "title": "Your name" }, "gift": { "type": "boolean" } }, "required": ["name"] });
     let params = json!({ "serverName": "asker", "mode": "form", "_meta": null, "message": "Fill in.", "requestedSchema": schema });
     rig.session.incoming(&mut rig.link, Incoming::Ask { id: json!(9), method: "mcpServer/elicitation/request".to_string(), params });
-    assert!(rig.lines().contains(&"ψ ".to_string()), "the field starts empty: {:?}", rig.lines());
-    rig.kind("Ada");
-    rig.press(Press::Return);
-    assert!(rig.lines().contains(&"ψ Ada".to_string()), "the guard time has not passed");
+    rig.kind("early");
+    assert!(rig.lines().contains(&"ψ ".to_string()), "typed too soon: it stays in the message box: {:?}", rig.lines());
+    rig.press(Press::Down);
     rig.now += 600;
+    rig.kind("Ada");
     rig.press(Press::Return);
     assert!(rig.lines().contains(&" ▸ 1. Yes".to_string()) && rig.link.replies.is_empty());
     rig.now += 600;
     rig.kind("2");
     assert_eq!(rig.link.replies, [(json!(9), json!({ "action": "accept", "content": { "name": "Ada", "gift": false } }))]);
-    assert!(rig.lines().contains(&"ψ my own half message".to_string()), "{:?}", rig.lines());
+    assert!(rig.lines().contains(&"ψ my own half messageearly".to_string()), "{:?}", rig.lines());
     assert!(rig.sent().is_empty(), "nothing was sent as a message");
 }
 
@@ -329,6 +342,7 @@ fn escape_on_a_typed_field_cancels_the_form() {
     let params = json!({ "serverName": "asker", "mode": "form", "_meta": null, "message": "Fill in.", "requestedSchema": schema });
     rig.session.incoming(&mut rig.link, Incoming::Ask { id: json!(9), method: "mcpServer/elicitation/request".to_string(), params });
     rig.lines();
+    rig.now += 600;
     rig.kind("Ad");
     rig.press(Press::Escape);
     assert_eq!(rig.link.replies, [(json!(9), json!({ "action": "cancel" }))]);
@@ -345,4 +359,168 @@ fn escape_and_ctrl_c_stop_a_working_teammate_also_when_the_conversation_is_idle(
     rig.key(Key::ctrl('c'));
     let stops = rig.sent().iter().filter(|method| **method == "turn/interrupt").count();
     assert_eq!((stops, rig.session.done), (2, false));
+}
+
+#[test]
+fn a_question_that_takes_another_one_s_place_waits_before_it_can_be_answered() {
+    let mut rig = rig("tui-next");
+    rig.start_turn();
+    rig.ask_command(9, "touch a");
+    rig.ask_command(10, "rm a");
+    rig.lines();
+    rig.now += 600;
+    rig.session.answer(&mut rig.link, 0);
+    rig.press(Press::Return);
+    assert_eq!(rig.link.replies.len(), 1, "the second question was answered the moment it appeared");
+    rig.press(Press::Down);
+    rig.press(Press::Up);
+    rig.now += 600;
+    rig.press(Press::Return);
+    assert_eq!(rig.link.replies[1].0, json!(10));
+}
+
+#[test]
+fn text_pasted_while_a_question_is_open_stays_in_the_message_box_and_an_arrow_is_needed() {
+    let mut rig = rig("tui-paste");
+    rig.start_turn();
+    rig.ask();
+    rig.lines();
+    rig.now += 600;
+    rig.paste("some notes");
+    rig.now += 600;
+    rig.press(Press::Return);
+    assert!(rig.link.replies.is_empty(), "return after a paste answered the question");
+    assert_eq!(rig.tui.editor.text(), "some notes");
+    rig.press(Press::Down);
+    rig.press(Press::Up);
+    rig.now += 600;
+    rig.press(Press::Return);
+    assert_eq!(rig.link.replies.len(), 1);
+}
+
+#[test]
+fn ctrl_c_with_text_typed_clears_it_and_leaves_a_working_team_alone() {
+    let mut rig = rig("tui-clear-team");
+    rig.teammate();
+    rig.kind("half a thought");
+    rig.key(Key::ctrl('c'));
+    assert_eq!(rig.tui.editor.text(), "");
+    assert!(!rig.sent().contains(&"turn/interrupt"), "the team was stopped");
+    rig.key(Key::ctrl('c'));
+    assert!(rig.sent().contains(&"turn/interrupt"), "with nothing typed it stops the team");
+}
+
+impl Rig {
+    /// The agent asks these questions, and the time to answer them has come.
+    fn quiz(&mut self, questions: Value) {
+        let params = json!({ "threadId": "t1", "turnId": "u1", "callId": "q1", "tool": "ask_user", "arguments": { "questions": questions } });
+        self.session.incoming(&mut self.link, Incoming::Ask { id: json!(60), method: "item/tool/call".to_string(), params });
+        self.lines();
+        self.now += 600;
+    }
+
+    /// The answers the tool was given.
+    fn answers(&self) -> Value {
+        let text = self.link.replies.last().expect("a reply").1["contentItems"][0]["text"].as_str().unwrap_or_default().to_string();
+        serde_json::from_str::<Value>(&text).expect("the reply is JSON")["answers"].clone()
+    }
+}
+
+fn question(header: &str, many: bool) -> Value {
+    let option = |label: &str| json!({ "label": label, "description": "x" });
+    json!({ "header": header, "question": format!("Which {header}?"), "options": [option("One"), option("Two")], "multi_select": many })
+}
+
+#[test]
+fn on_a_question_digits_only_highlight_and_return_picks() {
+    let mut rig = rig("tui-quiz-pick");
+    rig.start_turn();
+    rig.quiz(json!([question("size", false)]));
+    rig.kind("2");
+    assert!(rig.link.replies.is_empty() && rig.lines().contains(&" ▸ 2. Two".to_string()));
+    rig.press(Press::Return);
+    assert_eq!(rig.answers()[0]["picked"], json!(["Two"]));
+}
+
+#[test]
+fn space_or_return_ticks_and_the_done_row_confirms() {
+    let mut rig = rig("tui-quiz-ticks");
+    rig.start_turn();
+    rig.quiz(json!([question("checks", true)]));
+    rig.press(Press::Char(' '));
+    rig.press(Press::Down);
+    rig.press(Press::Return);
+    assert!(rig.link.replies.is_empty() && rig.lines().contains(&" ▸ 2. [x] Two".to_string()));
+    rig.press(Press::Down);
+    rig.kind("and lint");
+    rig.press(Press::Down);
+    rig.press(Press::Return);
+    assert_eq!(rig.answers()[0], json!({ "question": "Which checks?", "picked": ["One", "Two"], "typed": "and lint" }));
+}
+
+#[test]
+fn the_typed_row_takes_every_character_and_escape_clears_it_before_it_declines() {
+    let mut rig = rig("tui-quiz-typed");
+    rig.start_turn();
+    rig.kind("my draft");
+    rig.quiz(json!([question("size", false)]));
+    rig.kind("3");
+    rig.kind("2 or ? ok");
+    assert!(rig.lines().contains(&" ▸ 3. 2 or ? ok".to_string()), "{:?}", rig.lines());
+    rig.press(Press::Escape);
+    assert!(rig.link.replies.is_empty() && rig.lines().contains(&" ▸ 3. Type your own answer".to_string()));
+    rig.kind("mine");
+    rig.press(Press::Return);
+    assert_eq!(rig.answers()[0]["typed"], "mine");
+    assert_eq!(rig.tui.editor.text(), "my draft", "the message box is as it was");
+    rig.quiz(json!([question("size", false)]));
+    rig.press(Press::Escape);
+    assert_eq!(rig.link.replies[1].1["success"], false);
+}
+
+#[test]
+fn the_arrows_change_question_and_the_last_list_sends_the_answers() {
+    let mut rig = rig("tui-quiz-several");
+    rig.start_turn();
+    rig.quiz(json!([question("size", false), question("color", false)]));
+    rig.press(Press::Down);
+    rig.press(Press::Return);
+    assert!(rig.lines().contains(&" size ✓  [color]  Send".to_string()));
+    rig.press(Press::Left);
+    assert!(rig.lines().contains(&" ▸ 2. Two".to_string()), "the pick is highlighted again: {:?}", rig.lines());
+    rig.press(Press::Right);
+    rig.press(Press::Return);
+    assert!(rig.link.replies.is_empty() && rig.lines().contains(&" ▸ 1. Send answers".to_string()));
+    rig.press(Press::Return);
+    assert_eq!((rig.answers()[0]["picked"].clone(), rig.answers()[1]["picked"].clone()), (json!(["Two"]), json!(["One"])));
+}
+
+#[test]
+fn typing_when_a_question_appears_goes_to_the_message_box_and_digits_wait_for_an_arrow() {
+    let mut rig = rig("tui-quiz-early");
+    rig.start_turn();
+    rig.quiz(json!([question("size", false)]));
+    rig.now -= 600;
+    rig.kind("so ");
+    rig.now += 600;
+    rig.kind("2");
+    rig.press(Press::Return);
+    assert!(rig.link.replies.is_empty() && rig.lines().contains(&" ▸ 1. One".to_string()));
+    assert_eq!(rig.tui.editor.text(), "so 2");
+    rig.press(Press::Down);
+    rig.now += 600;
+    rig.press(Press::Return);
+    assert_eq!(rig.answers()[0]["picked"], json!(["Two"]));
+}
+
+#[test]
+fn a_paste_on_the_typed_row_goes_into_the_answer() {
+    let mut rig = rig("tui-quiz-paste");
+    rig.start_turn();
+    rig.quiz(json!([question("size", false)]));
+    rig.kind("3");
+    rig.paste("from the\nclipboard");
+    rig.press(Press::Return);
+    assert_eq!(rig.answers()[0]["typed"], "from the\nclipboard");
+    assert_eq!(rig.tui.editor.text(), "");
 }

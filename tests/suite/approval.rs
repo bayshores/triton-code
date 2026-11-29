@@ -1,8 +1,9 @@
 //! Approval dialogs, built from requests the engine really sent.
 
 use serde_json::{Value, json};
-use triton_code::approval::{Answer, CardKind, change_card, command_card, decision_reply, plan_card, question_card, question_reply, tool_card, tool_reply};
+use triton_code::approval::{Answer, CardKind, change_card, command_card, decision_reply, plan_card, quiz_card, tool_card, tool_reply};
 use triton_code::args::Mode;
+use triton_code::ask::Quiz;
 use triton_code::transcript::{ChangeKind, FileChange};
 
 use crate::recorded;
@@ -70,22 +71,15 @@ fn a_change_asks_by_file_name_and_what_happens_to_it() {
 }
 
 #[test]
-fn a_question_lists_its_options_with_their_descriptions_and_a_way_out() {
+fn a_question_s_dialog_holds_the_questions_and_no_numbered_answers_of_its_own() {
     let params = request("plan", "item/tool/requestUserInput");
-    let card = question_card(&params["questions"][0], 0, 1);
-    assert_eq!((card.kind, card.title.as_str(), card.note.as_str()), (CardKind::Question, "Output", ""));
-    assert_eq!(card.question, "How should the script format its output?");
-    assert_eq!(card.options, ["Readable table (Recommended)", "TSV bytes + path", "None of these (say it in your own words next)"]);
-    assert_eq!(card.answers, [Answer::Pick, Answer::Pick, Answer::No]);
-    assert!(card.details[0].starts_with("Human-friendly lines") && card.details[2].is_empty());
-    assert_eq!(question_card(&params["questions"][0], 1, 3).note, "Question 2 of 3");
+    let quiz = Quiz::from_engine(params["questions"].as_array().expect("questions")).expect("a question");
+    let card = quiz_card(quiz.clone());
+    assert_eq!((card.kind, card.title.as_str()), (CardKind::Question, "Question"));
+    assert_eq!((card.question.as_str(), card.summary.as_str()), ("How should the script format its output?", "How should the script format its output?"));
+    assert_eq!(card.quiz, Some(quiz));
+    assert!(card.options.is_empty() && card.answers.is_empty());
     assert_eq!(decision_reply(&card, Answer::Pick), None);
-}
-
-#[test]
-fn answered_questions_go_back_by_their_ids() {
-    let reply = question_reply(&[("output_format".to_string(), "TSV bytes + path".to_string())]);
-    assert_eq!(reply, json!({ "answers": { "output_format": { "answers": ["TSV bytes + path"] } } }));
 }
 
 #[test]

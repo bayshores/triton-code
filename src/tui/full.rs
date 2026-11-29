@@ -70,6 +70,7 @@ impl Tui {
 
     /// What to write now, so the terminal shows the session as it is.
     pub fn draw(&mut self, session: &Session, ctx: &Ctx, height: usize) -> String {
+        self.height = height;
         self.sync(session, ctx.now);
         if session.asking().is_some() || self.watches_nobody(session) {
             self.close_pager();
@@ -234,31 +235,29 @@ impl Tui {
         if self.view == View::Scrollback && self.pager.is_none() {
             return;
         }
+        self.sync(session, now);
         match self.pointer.handle(mouse, at, &self.shown, now) {
             PointerAct::Scroll(rows) => match self.pager.as_mut() {
                 Some(pager) => pager_scroll(pager, rows, self.paged.0, self.paged.1),
                 None => self.scroll_by(rows),
             },
-            PointerAct::Click(at) => self.click(at, session, link),
+            PointerAct::Click(at) => self.click(at, session, link, now),
             PointerAct::Copy(text) => session.effects.push(Effect::Copy(text)),
             PointerAct::None => {}
         }
     }
 
     /// One click: open or close a result, place the cursor, pick a list row or an answer, or go to the end.
-    fn click(&mut self, at: Spot, session: &mut Session, link: &mut dyn Link) {
+    fn click(&mut self, at: Spot, session: &mut Session, link: &mut dyn Link, now: u64) {
         let Some(frame) = self.frame.as_ref().filter(|_| self.pager.is_none()) else { return };
-        let top = frame.top;
+        let (top, serial) = (frame.top, frame.dock.serial);
         match hit_test(frame, at.row, at.col) {
             Some(Hit::Jump) => self.scroll.follow = true,
             // The clicked row stays where it is while the item under it grows or shrinks.
             Some(Hit::Item(index)) if session.log.toggle(index) => self.scroll = Scroll { top, follow: false },
-            Some(Hit::Input(cursor)) => self.editor.cursor = cursor,
+            Some(Hit::Input(cursor)) => self.place_cursor(cursor),
             Some(Hit::List(index)) => self.pick(index, session),
-            Some(Hit::Answer(index)) if session.asking().is_some() => {
-                session.answer(link, index);
-                self.asked_at = None;
-            }
+            Some(Hit::Answer(row)) => self.dialog_click((serial, row), session, link, now),
             _ => {}
         }
     }

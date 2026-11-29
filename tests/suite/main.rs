@@ -1,8 +1,12 @@
 //! All tests in one program, so the computer links once.
 
+mod agents;
 mod ansi;
 mod approval;
 mod args;
+mod ask;
+mod ask_view;
+mod asking;
 mod branch;
 mod browser;
 mod clipboard;
@@ -10,6 +14,7 @@ mod clock;
 mod commands;
 mod config;
 mod custom;
+mod dialog;
 mod dock;
 mod editor;
 mod engine;

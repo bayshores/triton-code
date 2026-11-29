@@ -3,7 +3,7 @@
 //! selection covers.
 
 use crate::ansi::{clip_styled, plain_columns, reverse_columns};
-use crate::dock::{Dock, Spot};
+use crate::dock::{Area, Dock, Spot};
 use crate::rows::Laid;
 use crate::theme::{Band, Theme, Tone, strip_ansi};
 use crate::width::text_width;
@@ -102,7 +102,7 @@ pub enum Hit {
     List(usize),
     /// The input: the cursor position nearest the click.
     Input(usize),
-    /// An answer of an approval.
+    /// An answer of a dialog.
     Answer(usize),
     /// The "back to the end" label.
     Jump,
@@ -122,17 +122,14 @@ pub fn hit_test(frame: &Frame, row: usize, col: usize) -> Option<Hit> {
         return Some(Hit::List(list.start + at - list.top));
     }
     if !dock.answers.is_empty() {
-        return answer_hit(&dock.answers, at, dock.lines.len());
+        return answer_hit(&dock.answers, at);
     }
     input_hit(&dock.input, at, col)
 }
 
-/// An answer's rows run from its first row to the next answer's; the two rows after the last are not answers.
-fn answer_hit(answers: &[usize], at: usize, count: usize) -> Option<Hit> {
-    if at < answers[0] || at + 2 >= count {
-        return None;
-    }
-    answers.iter().rposition(|first| *first <= at).map(Hit::Answer)
+/// The answer drawn on this row of the input area.
+fn answer_hit(answers: &[Area], at: usize) -> Option<Hit> {
+    answers.iter().find(|area| (area.top..area.top + area.count).contains(&at)).map(|area| Hit::Answer(area.row))
 }
 
 /// The input position nearest the click, on the row clicked.

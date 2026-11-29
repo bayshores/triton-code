@@ -5,16 +5,17 @@
 
 use serde_json::{Value, json};
 
+use super::agents::Role;
 use super::{INSTRUCTIONS, Sent, Session};
+use crate::ask;
 use crate::custom::Helper;
-use crate::feed::changes;
 use crate::levels::{self, LEVELS, Pick, Wish, helper_models, models_line};
 use crate::outcome::count;
 use crate::paths::clip_end;
 use crate::protocol::{Link, refusal, thread_start, turn_start};
 use crate::report::usage_text;
-use crate::team::is_tool;
-use crate::transcript::{Act, FileChange, Outcome, Step};
+use crate::team::{self, State, is_tool};
+use crate::transcript::{Act, Outcome, Step};
 
 /// How `/agent` is used.
 const USAGE: &str = "/agent <name> <task>   run a helper agent on one task\n/agents                list the helper agents";
@@ -32,7 +33,8 @@ const WAITS: &str = "waits for a free place";
 /// The first message of a helper the agent started: its task is in its instructions.
 const GIVEN: &str = "Do the task in your instructions.";
 /// Said once when the engine does not take the tool.
-const NO_TOOL: &str = "The engine did not take the tools that let the agent start helpers and teammates itself. /agent <name> <task> still works.";
+const NO_TOOL: &str = "The engine did not take the tools that let the agent start helpers and teammates itself, or ask you to choose. \
+/agent <name> <task> still works.";
 
 /// A helper agent at work, or waiting for a free place.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,10 +59,7 @@ pub(crate) struct Run {
     steps: usize,
     /// Its newest answer; the last one is its report.
     last: String,
-    tokens: u64,
     problem: Option<String>,
-    /// The change it announced last, for the question whether it may make it.
-    change: Option<(String, Vec<FileChange>)>,
 }
 
 /// Everything the session knows about helper agents.
@@ -68,7 +67,7 @@ pub(crate) struct Run {
 pub(crate) struct Helping {
     pub(crate) runs: Vec<Run>,
     /// Reports of helpers the user ran, to be added to the conversation before the next message.
-    reports: Vec<Value>,
+    pub(super) reports: Vec<Value>,
     /// Conversations of helpers that are done; what the engine still says about them is ignored.
     pub(super) gone: Vec<String>,
     /// A helper the user started keeps the session busy.
@@ -78,7 +77,6 @@ pub(crate) struct Helping {
     /// The engine did not take the tool.
     pub(crate) refused: bool,
     count: u64,
-    tokens: u64,
 }
 
 /// How a helper's work ended.
@@ -89,10 +87,19 @@ enum Ended {
 }
 
 impl Ended {
-    /// What the tool answers the agent.
-    fn answer(&self) -> Value {
+    /// How the helper's chat shows it.
+    fn state(&self) -> State {
         match self {
-            Ended::Done(report) => tool_answer(&clip_end(report, REPORT_LIMIT), true),
+            Ended::Done(_) => State::Done,
+            Ended::Stopped => State::Stopped,
+            Ended::Failed(_) => State::Failed,
+        }
+    }
+
+    /// What the tool answers the agent; `told` is what the user wrote to the helper.
+    fn answer(&self, told: &[String]) -> Value {
+        match self {
+            Ended::Done(report) => tool_answer(&clip_end(&team::with_told(told, report), REPORT_LIMIT), true),
             Ended::Stopped => tool_answer("The helper agent was stopped before it was done.", false),
             Ended::Failed(reason) => tool_answer(&format!("The helper agent failed: {reason}"), false),
         }
@@ -169,9 +176,7 @@ fn new_run(step: &str, helper: &Helper, task: &str, pick: Pick, call: Option<Val
         orphan: false,
         steps: 0,
         last: String::new(),
-        tokens: 0,
         problem: None,
-        change: None,
     }
 }
 
@@ -204,6 +209,7 @@ impl Session {
         let mut shown = Step::new(&step, Act::Agent { name: helper.name.clone() }, task);
         shown.runs_on = chosen.words();
         self.log.call(shown);
+        self.add_helper(&step, &helper.name, chosen.clone(), (task, true));
         self.help.runs.push(new_run(&step, &helper, task, chosen, None));
         (self.busy, self.help.own) = (true, true);
         self.pump(link);
@@ -243,15 +249,14 @@ impl Session {
         }
     }
 
-    /// The dialog just added names the helper or the teammate that asks.
+    /// The dialog just added names the helper or the teammate that asks, and is its to take along.
     fn name_asker(&mut self, params: &Value) {
-        let helper = self.run_of(params).map(|index| self.help.runs[index].name.clone());
-        let mate = self.mate_asks(params);
+        let Some(index) = self.agent_of(params) else { return };
+        let agent = &mut self.agents.list[index];
+        agent.log.asking(text(params, "itemId"), true);
         let Some(ask) = self.asks.back_mut() else { return };
-        if let Some(name) = helper.as_ref().or(mate.as_ref()) {
-            super::asks::name_card(&mut ask.card, name);
-        }
-        ask.owner = mate;
+        super::asks::name_card(&mut ask.card, &agent.name);
+        ask.owner = Some(agent.id);
     }
 
     /// The agent called the tool: start the helper it names, or say why not.
@@ -263,7 +268,10 @@ impl Session {
         if is_tool(tool) {
             return self.team_called(link, id, params);
         }
-        if tool != TOOL || self.mate_of(params).is_some() {
+        if tool == ask::TOOL {
+            return self.ask_called(link, id, params);
+        }
+        if tool != TOOL || self.agent_of(params).is_some() {
             return link.reply(&id, tool_answer(&format!("Triton Code has no tool named {tool}."), false));
         }
         match self.called_run(params) {
@@ -271,6 +279,7 @@ impl Session {
             Ok(run) => {
                 let runs_on = run.pick.words();
                 self.log.change(&run.step, |shown| shown.runs_on = runs_on);
+                self.add_helper(&run.step, &run.name, run.pick.clone(), (&run.task, false));
                 self.help.runs.push(Run { call: Some(id), ..run });
                 self.pump(link);
             }
@@ -293,7 +302,12 @@ impl Session {
 
     /// How many helpers and teammates are at work.
     pub(super) fn working_agents(&self) -> usize {
-        self.help.runs.iter().filter(|run| run.started).count() + self.mates_working()
+        self.help.runs.iter().filter(|run| run.started).count() + self.agents_working()
+    }
+
+    /// True while the task shown by `step` waits for a free place.
+    pub(super) fn run_waits(&self, step: &str) -> bool {
+        self.help.runs.iter().any(|run| run.step == step && !run.started)
     }
 
     /// Open a conversation for each helper that waits, while fewer than three helpers and teammates are at work.
@@ -338,6 +352,8 @@ impl Session {
         // A helper answers with a report, also in plan mode, where it can only read.
         params["collaborationMode"]["mode"] = json!("default");
         self.sent.insert(link.request("turn/start", params), Sent::Helper { step: run.step.clone(), turn: true });
+        let step = run.step.clone();
+        self.helper_began(&step, thread);
     }
 
     /// The helper whose conversation a notice or a question is about.
@@ -351,8 +367,11 @@ impl Session {
         params["threadId"].as_str().is_some_and(|thread| self.help.gone.iter().any(|gone| gone == thread))
     }
 
-    /// The engine reports something about a helper's conversation. None of it goes into the user's conversation as it is.
+    /// The engine reports something about a helper at work on its task. It goes into the helper's own chat.
     pub(crate) fn helper_noticed(&mut self, link: &mut dyn Link, index: usize, method: &str, params: &Value) {
+        if let Some(agent) = self.agent_of(params) {
+            self.feed_agent(agent, method, params);
+        }
         let (item, run) = (&params["item"], &mut self.help.runs[index]);
         match method {
             "turn/started" => {
@@ -361,22 +380,18 @@ impl Session {
                     self.interrupt_run(link, index);
                 }
             }
-            "item/started" if is_step(item) => self.run_stepped(index, item),
+            "item/started" if is_step(item) => self.run_stepped(index),
             "item/completed" if item["type"] == "agentMessage" => run.last = text(item, "text").trim().to_string(),
-            "thread/tokenUsage/updated" => run.tokens = params["tokenUsage"]["total"]["totalTokens"].as_u64().unwrap_or(run.tokens),
             "error" if params["willRetry"] != true => run.problem = Some(text(&params["error"], "message").to_string()),
             "turn/completed" => self.run_turn_ended(link, index, &params["turn"]),
             _ => {}
         }
     }
 
-    /// A helper started a step: count it, and keep a change for the question about it.
-    fn run_stepped(&mut self, index: usize, item: &Value) {
+    /// A helper started a step: count it.
+    fn run_stepped(&mut self, index: usize) {
         let run = &mut self.help.runs[index];
         run.steps += 1;
-        if item["type"] == "fileChange" {
-            run.change = Some((text(item, "id").to_string(), changes(item)));
-        }
         let progress = count(run.steps, "step");
         self.log.change(&run.step, |shown| shown.progress = progress);
     }
@@ -399,12 +414,11 @@ impl Session {
     /// and a session that was busy with the user's own helper is free again.
     fn end_run(&mut self, link: &mut dyn Link, index: usize, ended: Ended) {
         let run = self.help.runs.remove(index);
-        self.help.tokens += run.tokens;
-        self.help.gone.extend(run.thread.clone());
+        let told = self.helper_over(&run.step, ended.state());
         match (&run.call, run.orphan) {
             (_, true) => {}
-            (Some(id), false) => link.reply(id, ended.answer()),
-            (None, false) => self.report_run(&run, &ended),
+            (Some(id), false) => link.reply(id, ended.answer(&told)),
+            (None, false) => self.report_run(&run, &ended, &told),
         }
         self.pump(link);
         if self.help.own && !self.help.runs.iter().any(|run| run.call.is_none()) {
@@ -415,14 +429,14 @@ impl Session {
     }
 
     /// Show how the helper the user started ended; its report is kept for the conversation.
-    fn report_run(&mut self, run: &Run, ended: &Ended) {
+    fn report_run(&mut self, run: &Run, ended: &Ended, told: &[String]) {
         let steps = count(run.steps, "step");
         match ended {
             Ended::Done(report) => {
                 self.log.result(&run.step, Outcome { text: format!("done, {steps}"), failed: false });
                 self.log.answer(report);
                 let call = format!("triton-{}-{}", self.log.now, run.step);
-                self.help.reports.extend(report_items(&call, run, report));
+                self.help.reports.extend(report_items(&call, run, &team::with_told(told, report)));
             }
             Ended::Stopped => {
                 self.log.change(&run.step, |shown| shown.dead = true);
@@ -443,9 +457,28 @@ impl Session {
                 continue;
             }
             (run.stopped, run.orphan, any) = (true, run.call.is_some(), true);
-            if run.started { self.interrupt_run(link, index) } else { self.end_run(link, index, Ended::Stopped) }
+            self.end_or_interrupt(link, index);
         }
         any
+    }
+
+    /// Stop one helper's task; whoever started it still hears that it was stopped. False when it was stopping already.
+    pub(super) fn halt_run(&mut self, link: &mut dyn Link, step: &str) -> bool {
+        let Some(index) = self.help.runs.iter().position(|run| run.step == step && !run.stopped) else { return false };
+        self.help.runs[index].stopped = true;
+        self.end_or_interrupt(link, index);
+        true
+    }
+
+    /// End a stopped helper that never started, or stop its turn.
+    fn end_or_interrupt(&mut self, link: &mut dyn Link, index: usize) {
+        let run = &self.help.runs[index];
+        if !run.started {
+            return self.end_run(link, index, Ended::Stopped);
+        }
+        let step = run.step.clone();
+        self.helper_stopping(&step);
+        self.interrupt_run(link, index);
     }
 
     /// Stop a helper's turn, once the engine has said which turn it is.
@@ -477,14 +510,8 @@ impl Session {
         self.sent.insert(asked, Sent::Reports);
     }
 
-    /// The files of the change a helper announced under this id.
-    pub(crate) fn run_changes(&self, id: &str) -> Vec<FileChange> {
-        let of = |run: &Run| run.change.as_ref().filter(|(change, _)| change == id).map(|(_, files)| files.clone());
-        self.help.runs.iter().find_map(of).unwrap_or_default()
-    }
-
-    /// /usage: the tokens of the conversation, of the helpers that are done, and of the teammates.
+    /// /usage: the tokens of the conversation, of the helpers, and of the teammates.
     pub(crate) fn usage(&self) -> String {
-        usage_text(self.feed.tokens, self.feed.context, self.help.tokens, self.team_tokens())
+        usage_text(self.feed.tokens, self.feed.context, self.agent_tokens(Role::Helper), self.team_tokens())
     }
 }

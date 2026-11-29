@@ -2,6 +2,7 @@
 //! interface is told to do. It holds no terminal and no process, so it is
 //! tested with a link that only records what it is sent.
 
+mod agents;
 mod asks;
 mod custom;
 mod events;
@@ -18,6 +19,7 @@ use std::collections::{HashMap, VecDeque};
 use serde_json::{Value, json};
 
 use crate::args::Mode;
+use crate::ask;
 use crate::config::{Config, Settings, write_settings};
 use crate::custom::Customs;
 use crate::feed::FeedState;
@@ -77,8 +79,10 @@ pub(crate) enum Sent {
     Helper { step: String, turn: bool },
     /// The reports of helper agents are added to the conversation.
     Reports,
-    /// A request made for the teammate with this number: the one that opens its conversation, or (`turn`) one that starts its turn.
-    Mate { id: u64, turn: bool },
+    /// The conversation of the teammate with this number is being opened.
+    Mate { id: u64 },
+    /// A turn of the agent with this number was given `words` of the user's; `starts` when it is a turn of its own.
+    Turn { id: u64, words: Vec<String>, starts: bool },
     /// A request for a team that matters only when it fails; the words name it.
     Team(&'static str),
     /// Anything else; the words name it when it fails.
@@ -153,6 +157,7 @@ pub struct Session {
     pub(crate) logging_out: bool,
     pub(crate) customs: Customs,
     pub(crate) help: helpers::Helping,
+    pub(crate) agents: agents::Agents,
     pub(crate) team: team::Team,
     pub(crate) engine: Option<String>,
 }
@@ -191,6 +196,7 @@ impl Session {
             logging_out: false,
             customs: Customs::default(),
             help: helpers::Helping::default(),
+            agents: agents::Agents::default(),
             team: team::Team::default(),
             engine: None,
         }
@@ -215,9 +221,11 @@ impl Session {
     }
 
     pub(crate) fn fresh(&mut self, link: &mut dyn Link) {
-        let mut params = thread_start(&self.setup.cwd, self.mode, INSTRUCTIONS);
-        // The agent gets tools to start helpers and teammates, unless the engine refused them before.
+        // The agent gets Triton Code's own tools, unless the engine refused them before.
         let tools = self.own_tools();
+        let asks = tools.iter().any(|tool| tool["name"] == ask::TOOL);
+        let instructions = if asks { format!("{INSTRUCTIONS}\n\n{}", ask::SENTENCE) } else { INSTRUCTIONS.to_string() };
+        let mut params = thread_start(&self.setup.cwd, self.mode, &instructions);
         self.help.tool = !tools.is_empty();
         if !tools.is_empty() {
             params["dynamicTools"] = Value::Array(tools);
@@ -283,6 +291,7 @@ impl Session {
     pub(crate) fn send(&mut self, link: &mut dyn Link, shown: &str, text: &str) {
         self.heard();
         self.log.user(shown);
+        self.hand_over_aside(link);
         self.start_turn(link, text);
     }
 
@@ -322,7 +331,7 @@ impl Session {
     }
 
     /// Escape or Ctrl+C: refuse the question being asked, or stop the running
-    /// turn, the helper agents and the teammates' work. False when there was nothing to stop.
+    /// turn, the helper agents and the other agents' work. False when there was nothing to stop.
     pub fn stop(&mut self, link: &mut dyn Link) -> bool {
         if !self.asks.is_empty() {
             self.refuse(link);

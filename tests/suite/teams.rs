@@ -21,12 +21,12 @@ fn teams_with(name: &str, live: bool) -> (Session, FakeLink) {
     (session, link)
 }
 
-fn teams(name: &str) -> (Session, FakeLink) {
+pub(crate) fn teams(name: &str) -> (Session, FakeLink) {
     teams_with(name, true)
 }
 
 /// The same, and the lead's turn "u1" runs.
-fn leading(name: &str) -> (Session, FakeLink) {
+pub(crate) fn leading(name: &str) -> (Session, FakeLink) {
     let (mut session, mut link) = teams(name);
     session.line(&mut link, "start a team");
     notice(&mut session, &mut link, "turn/started", json!({ "threadId": "t1", "turn": { "id": "u1" } }));
@@ -34,30 +34,30 @@ fn leading(name: &str) -> (Session, FakeLink) {
 }
 
 /// The conversation `thread` calls a tool: the engine's request `id`.
-fn call(session: &mut Session, link: &mut FakeLink, thread: &str, id: u64, tool: &str, given: Value) {
+pub(crate) fn call(session: &mut Session, link: &mut FakeLink, thread: &str, id: u64, tool: &str, given: Value) {
     let item = json!({ "type": "dynamicToolCall", "id": format!("c{id}"), "tool": tool, "arguments": given, "status": "inProgress" });
     notice(session, link, "item/started", json!({ "threadId": thread, "turnId": "u", "item": item }));
     let params = json!({ "threadId": thread, "turnId": "u", "callId": format!("c{id}"), "namespace": null, "tool": tool, "arguments": given });
     session.incoming(link, Incoming::Ask { id: json!(id), method: "item/tool/call".to_string(), params });
 }
 
-fn send(session: &mut Session, link: &mut FakeLink, thread: &str, id: u64, to: &str, message: &str) {
+pub(crate) fn send(session: &mut Session, link: &mut FakeLink, thread: &str, id: u64, to: &str, message: &str) {
     call(session, link, thread, id, team::SEND, json!({ "to": to, "message": message }));
 }
 
 /// The lead starts a teammate; its conversation `thread` opens and its turn "<thread>-u" runs.
-fn start(session: &mut Session, link: &mut FakeLink, name: &str, thread: &str) {
+pub(crate) fn start(session: &mut Session, link: &mut FakeLink, name: &str, thread: &str) {
     call(session, link, "t1", 30, team::START, json!({ "name": name, "task": "read the tests" }));
     let asked = link.requests.len() as u64;
     answer(session, link, asked, json!({ "thread": { "id": thread } }));
     begins(session, link, thread);
 }
 
-fn begins(session: &mut Session, link: &mut FakeLink, thread: &str) {
+pub(crate) fn begins(session: &mut Session, link: &mut FakeLink, thread: &str) {
     notice(session, link, "turn/started", json!({ "threadId": thread, "turn": { "id": format!("{thread}-u") } }));
 }
 
-fn ends(session: &mut Session, link: &mut FakeLink, thread: &str, status: &str) {
+pub(crate) fn ends(session: &mut Session, link: &mut FakeLink, thread: &str, status: &str) {
     notice(session, link, "turn/completed", json!({ "threadId": thread, "turn": { "id": "x", "status": status, "error": null } }));
 }
 
@@ -67,11 +67,11 @@ fn last(link: &FakeLink) -> (&str, &Value) {
 }
 
 /// The methods of the requests sent after the first `before`.
-fn since(link: &FakeLink, before: usize) -> Vec<&str> {
+pub(crate) fn since(link: &FakeLink, before: usize) -> Vec<&str> {
     methods(link).split_off(before)
 }
 
-fn replied(link: &FakeLink, id: u64) -> (String, bool) {
+pub(crate) fn replied(link: &FakeLink, id: u64) -> (String, bool) {
     let (_, result) = link.replies.iter().rev().find(|(asked, _)| *asked == json!(id)).expect("an answer");
     (result["contentItems"][0]["text"].as_str().unwrap_or_default().to_string(), result["success"] == true)
 }
@@ -85,23 +85,23 @@ fn yes(text: &str) -> (String, bool) {
 }
 
 /// What the delivery sent as request `at` says.
-fn delivered(link: &FakeLink, at: usize) -> (&str, &str) {
+pub(crate) fn delivered(link: &FakeLink, at: usize) -> (&str, &str) {
     let params = &link.requests[at].1;
     (params["threadId"].as_str().unwrap_or_default(), params["items"][1]["output"].as_str().unwrap_or_default())
 }
 
 /// The texts the turn sent as request `at` starts with.
-fn input(link: &FakeLink, at: usize) -> (&str, &str) {
+pub(crate) fn input(link: &FakeLink, at: usize) -> (&str, &str) {
     let params = &link.requests[at].1;
     (params["threadId"].as_str().unwrap_or_default(), params["input"][0]["text"].as_str().unwrap_or_default())
 }
 
-fn command_question(session: &mut Session, link: &mut FakeLink, thread: &str, id: u64) {
+pub(crate) fn command_question(session: &mut Session, link: &mut FakeLink, thread: &str, id: u64) {
     let params = json!({ "threadId": thread, "turnId": "u", "itemId": "x1", "command": "rm notes.txt", "cwd": "/work" });
     session.incoming(link, Incoming::Ask { id: json!(id), method: "item/commandExecution/requestApproval".to_string(), params });
 }
 
-fn interrupts(link: &FakeLink) -> Vec<&str> {
+pub(crate) fn interrupts(link: &FakeLink) -> Vec<&str> {
     let asked = link.requests.iter().filter(|(method, _)| method == "turn/interrupt");
     asked.map(|(_, params)| params["threadId"].as_str().unwrap_or_default()).collect()
 }
@@ -111,7 +111,7 @@ fn only_a_session_with_a_person_at_the_keyboard_gets_the_team_tools() {
     let (_, link) = teams("teams-tools");
     let tools = link.requests[1].1["dynamicTools"].as_array().expect("tools");
     let names: Vec<&str> = tools.iter().filter_map(|tool| tool["name"].as_str()).collect();
-    assert_eq!(names, ["run_agent", "start_teammate", "send_team_message", "stop_teammate"]);
+    assert_eq!(names, ["run_agent", "start_teammate", "send_team_message", "stop_teammate", "ask_user"]);
     assert_eq!(tools[1]["inputSchema"]["properties"]["agent"]["enum"], json!(["general"]));
     let (mut session, mut link) = open("teams-none", Mode::Supervised);
     assert_eq!(link.requests[1].1["dynamicTools"].as_array().map(Vec::len), Some(1));

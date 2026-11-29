@@ -4,15 +4,15 @@ use serde_json::json;
 use triton_code::approval::{change_card, command_card, plan_card, tool_card};
 use triton_code::args::Mode;
 use triton_code::commands::MenuItem;
-use triton_code::dock::{Dock, DockState, Spot, build_dock, layout_input, list_matches};
+use triton_code::dock::{Area, Dock, DockState, Spot, build_dock, layout_input, list_matches};
 use triton_code::form::{Place, field_card, fields_from};
 use triton_code::rows::Ctx;
 use triton_code::theme::PLAIN;
 use triton_code::transcript::{ChangeKind, FileChange};
 
-const CTX: Ctx = Ctx { theme: PLAIN, width: 60, cwd: Some("/work"), home: "/home/x", verbose: false, now: 0, utc_offset: 0 };
+pub const CTX: Ctx = Ctx { theme: PLAIN, width: 60, cwd: Some("/work"), home: "/home/x", verbose: false, now: 0, utc_offset: 0 };
 
-const BASE: DockState = DockState {
+pub const BASE: DockState = DockState {
     mode: Mode::Auto,
     model: "api-glm-5.3",
     effort: "",
@@ -36,6 +36,8 @@ const BASE: DockState = DockState {
     notice: "",
     skills: &[],
     files: &[],
+    rows: 0,
+    locked: false,
 };
 
 fn chars(text: &str) -> Vec<char> {
@@ -46,7 +48,7 @@ fn typed<'a>(chars: &'a [char]) -> DockState<'a> {
     DockState { chars, cursor: chars.len(), ..BASE }
 }
 
-fn dock(state: &DockState) -> Dock {
+pub fn dock(state: &DockState) -> Dock {
     build_dock(state, &CTX)
 }
 
@@ -184,7 +186,7 @@ fn a_command_s_approval_shows_the_command_the_question_and_numbered_answers() {
         " ↑↓ choose · enter confirm · 1-9 pick · esc says no",
     ];
     assert_eq!(made.lines, expected);
-    assert_eq!((made.answers.clone(), made.row, made.col), (vec![8, 9], 9, 0));
+    assert_eq!((made.answers.clone(), made.row, made.col), (vec![Area { top: 8, count: 1, row: 0 }, Area { top: 9, count: 1, row: 1 }], 9, 0));
 }
 
 #[test]
@@ -198,7 +200,7 @@ fn a_change_s_approval_shows_the_numbered_lines_and_a_plan_s_only_the_question()
     let plan = plan_card("# Steps\n1. Read");
     let made = dock(&DockState { asking: Some(&plan), ..BASE });
     assert!(!made.lines.iter().any(|row| row.contains("Steps") || row.starts_with('╌')));
-    assert_eq!(&made.lines[made.answers[0]..made.answers[0] + 3], [" ▸ 1. Yes, in auto mode", "   2. Yes, in edits mode", "   3. No, keep planning"]);
+    assert_eq!(&made.lines[made.answers[0].top..made.answers[0].top + 3], [" ▸ 1. Yes, in auto mode", "   2. Yes, in edits mode", "   3. No, keep planning"]);
 }
 
 #[test]

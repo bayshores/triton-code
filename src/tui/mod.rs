@@ -1,15 +1,15 @@
 //! The live interface: what each key does, and what is drawn. It holds the text
-//! being typed, the open list and the selected answer; lines and answers go to
+//! being typed, the open list and the open dialog; lines and answers go to
 //! the session. It draws in one of two ways. Full screen takes the whole
 //! screen: the input area stays on the bottom rows and the conversation scrolls
 //! above it. Scrollback prints the conversation into the terminal's own
 //! scrollback and keeps the input area under it.
 
+mod ask;
 mod full;
 
 use std::path::{Path, PathBuf};
 
-use crate::approval::Card;
 use crate::branch::git_branch;
 use crate::commands::MenuItem;
 use crate::dock::{Dock, DockState, build_dock, list_matches};
@@ -26,9 +26,10 @@ use crate::screen::Painter;
 use crate::screen::Screen;
 use crate::session::Session;
 use crate::view::{Frame, Scroll};
+use ask::Dialog;
 
-/// Answer keys are ignored this long after an approval appears, and after any key
-/// pressed too soon, so typing cannot answer it.
+/// A dialog takes no answer this long after it appears, and after any key that is
+/// not for it, so typing cannot answer it.
 const GUARD_MS: u64 = 500;
 /// A second Escape this soon clears the input; a second Ctrl+C this soon exits.
 const DOUBLE_ESC_MS: u64 = 800;
@@ -64,16 +65,16 @@ pub struct Tui {
     home: PathBuf,
     cwd: String,
     branch: String,
-    choice: usize,
     menu: usize,
     menu_off: bool,
     help: bool,
     file_list: Option<Vec<String>>,
     esc_at: Option<u64>,
     exit_at: Option<u64>,
-    asked_at: Option<u64>,
-    /// What was being typed when a field with a typed answer took the input; put back afterwards.
-    stash: Option<String>,
+    /// The dialog on screen.
+    dialog: Option<Dialog>,
+    /// The screen's rows when it was last drawn, 0 before that.
+    height: usize,
     busy_since: Option<u64>,
     ticks: usize,
     printer: Printer,
@@ -111,24 +112,13 @@ impl Tui {
         tui
     }
 
-    /// Follow the session: when a turn started, when a question appeared.
+    /// Follow the session: when a turn started, which dialog is open.
     fn sync(&mut self, session: &Session, now: u64) {
         if !session.busy && self.busy_since.is_some() {
             self.branch = git_branch(Path::new(&self.cwd));
         }
         self.busy_since = session.busy.then(|| self.busy_since.unwrap_or(now));
-        if session.asking().is_none() {
-            (self.asked_at, self.choice) = (None, 0);
-        } else if self.asked_at.is_none() {
-            (self.asked_at, self.choice) = (Some(now), 0);
-        }
-        let typed = session.asking().is_some_and(|card| !card.entry.is_empty());
-        if typed && self.stash.is_none() {
-            self.stash = Some(self.editor.text());
-            self.editor.set_text("");
-        } else if !typed && self.stash.is_some() {
-            self.editor.set_text(&self.stash.take().unwrap_or_default());
-        }
+        self.sync_dialog(session, now);
     }
 
     /// One step of the animation.
@@ -142,12 +132,6 @@ impl Tui {
         self.painter.reset();
     }
 
-    /// Pasted text goes into the input as it is.
-    pub fn paste(&mut self, text: &str) {
-        self.editor.paste(text);
-        (self.menu, self.menu_off) = (0, false);
-    }
-
     /// One key.
     pub fn key(&mut self, key: Key, session: &mut Session, link: &mut dyn Link, now: u64) {
         self.sync(session, now);
@@ -157,49 +141,13 @@ impl Tui {
         }
         let before = self.editor.text();
         if let Some(card) = session.asking().cloned() {
-            self.approval_key(&card, key, session, link, now);
+            self.dialog_key(&card, key, session, link, now);
         } else if !self.panel_key(key, session) {
             self.edit_key(key, session, link, now);
         }
         if self.editor.text() != before {
             (self.menu, self.menu_off) = (0, false);
         }
-    }
-
-    /// Arrows move between the answers; the other keys pick one, once the guard time has passed.
-    fn approval_key(&mut self, card: &Card, key: Key, session: &mut Session, link: &mut dyn Link, now: u64) {
-        if !card.entry.is_empty() {
-            return self.entry_key(key, session, link, now);
-        }
-        let count = card.options.len().max(1);
-        match key.press {
-            Press::Up => return self.choice = (self.choice + count - 1) % count,
-            Press::Down => return self.choice = (self.choice + 1) % count,
-            // A key that comes too soon is not an answer, and the wait starts again:
-            // someone still typing a message cannot answer by accident.
-            _ if within(self.asked_at, now, GUARD_MS) => return self.asked_at = Some(now),
-            Press::Char('c') if key.ctrl => session.refuse(link),
-            Press::Escape => session.refuse(link),
-            Press::Return => session.answer(link, self.choice),
-            Press::Char(digit @ '1'..='9') if (digit as usize - '1' as usize) < count => session.answer(link, digit as usize - '1' as usize),
-            _ => return,
-        }
-        self.asked_at = None;
-    }
-
-    /// A field whose answer is typed: the keys edit the line, Return sends it once the guard
-    /// time has passed, Escape and Ctrl+C cancel the form.
-    fn entry_key(&mut self, key: Key, session: &mut Session, link: &mut dyn Link, now: u64) {
-        match self.editor.apply_key(key) {
-            Edit::Submit if within(self.asked_at, now, GUARD_MS) => return self.asked_at = Some(now),
-            Edit::Submit => {
-                let text = self.editor.take_submit();
-                session.line(link, &text);
-            }
-            Edit::Interrupt | Edit::Escape => session.refuse(link),
-            _ => return,
-        }
-        self.asked_at = None;
     }
 
     /// Keys the key list and the open list take before the editor sees them.
@@ -300,12 +248,12 @@ impl Tui {
         session.line(link, &text);
     }
 
-    /// Ctrl+C: stop what works; else clear what is typed; else exit on the second press.
+    /// Ctrl+C: clear what is typed; else stop what works; else exit on the second press.
     fn ctrl_c(&mut self, session: &mut Session, link: &mut dyn Link, now: u64) {
-        if session.working() {
-            session.stop(link);
-        } else if !self.editor.chars.is_empty() {
+        if !self.editor.chars.is_empty() {
             self.editor.set_text("");
+        } else if session.working() {
+            session.stop(link);
         } else if within(self.exit_at, now, EXIT_MS) {
             session.quit();
         } else {
@@ -333,8 +281,18 @@ impl Tui {
     pub fn dock(&mut self, session: &Session, ctx: &Ctx) -> Dock {
         self.sync(session, ctx.now);
         let (skills, files, queued) = (skill_items(session), self.file_offers(), session.waiting_lines());
+        let state = DockState { queued: &queued, skills: &skills, files: &files, ..self.state(session, ctx) };
+        let serial = self.dialog.as_ref().map_or(0, |dialog| dialog.serial);
+        Dock { serial, ..build_dock(&state, ctx) }
+    }
+
+    /// What the input area shows, without the lists made for one drawing. During a
+    /// dialog the text and the cursor are the dialog's.
+    fn state<'a>(&'a self, session: &'a Session, ctx: &Ctx) -> DockState<'a> {
         let notice = if within(self.exit_at, ctx.now, EXIT_MS) { "Press ctrl+c again to exit" } else { "" };
-        let state = DockState {
+        let dialog = self.dialog.as_ref();
+        let (chars, cursor) = dialog.map_or((self.editor.chars.as_slice(), self.editor.cursor), Dialog::line);
+        DockState {
             mode: session.mode,
             model: &session.model,
             effort: crate::levels::sent(&session.model, session.effort.as_deref()).unwrap_or(""),
@@ -347,19 +305,20 @@ impl Tui {
             word: &session.word.doing,
             shell: session.shell,
             asking: session.asking(),
-            choice: self.choice,
-            chars: &self.editor.chars,
-            cursor: self.editor.cursor,
-            queued: &queued,
+            choice: dialog.map_or(0, |dialog| dialog.choice),
+            chars,
+            cursor,
+            rows: self.height.saturating_sub(1),
+            locked: dialog.is_some_and(|dialog| dialog.locked),
             menu: self.menu,
             menu_off: self.menu_off,
             help: self.help,
             team: session.team_counts(),
             notice,
-            skills: &skills,
-            files: &files,
-        };
-        build_dock(&state, ctx)
+            queued: &[],
+            skills: &[],
+            files: &[],
+        }
     }
 
     /// Scrollback: the rows that are final are printed for good; the rows that

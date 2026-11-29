@@ -18,7 +18,7 @@ fn last(link: &FakeLink) -> (&str, &Value) {
 }
 
 /// The user started the helper: request 3 opened its conversation "h1", request 4 gave it its task.
-fn running(name: &str) -> (Session, FakeLink) {
+pub(crate) fn running(name: &str) -> (Session, FakeLink) {
     let (mut session, mut link) = open_with_plugins(name, Mode::Supervised);
     session.line(&mut link, "/agent code-explorer map the code");
     answer(&mut session, &mut link, 3, json!({ "thread": { "id": "h1" } }));
@@ -41,11 +41,11 @@ fn in_a_turn(name: &str) -> (Session, FakeLink) {
     (session, link)
 }
 
-fn ends(session: &mut Session, link: &mut FakeLink, thread: &str, status: &str) {
+pub(crate) fn ends(session: &mut Session, link: &mut FakeLink, thread: &str, status: &str) {
     notice(session, link, "turn/completed", json!({ "threadId": thread, "turn": { "id": "x", "status": status, "error": null } }));
 }
 
-fn says(session: &mut Session, link: &mut FakeLink, thread: &str, text: &str) {
+pub(crate) fn says(session: &mut Session, link: &mut FakeLink, thread: &str, text: &str) {
     notice(session, link, "item/completed", json!({ "threadId": thread, "item": { "type": "agentMessage", "id": "m1", "text": text } }));
 }
 

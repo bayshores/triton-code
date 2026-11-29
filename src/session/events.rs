@@ -15,11 +15,16 @@ fn text<'a>(value: &'a Value, name: &str) -> &'a str {
 impl Session {
     /// One line from the engine.
     pub fn incoming(&mut self, link: &mut dyn Link, incoming: Incoming) {
+        let asked = !self.asks.is_empty();
         match incoming {
             Incoming::Answer { id, outcome } => self.answered(link, id, outcome),
             Incoming::Ask { id, method, params } => self.asked(link, id, &method, &params),
             Incoming::Notice { method, params } => self.noticed(link, &method, &params),
             Incoming::Closed => self.engine_gone(),
+        }
+        // A question can leave with the agent that asked it: what waited for the answer goes now.
+        if asked && !self.done {
+            self.release(link);
         }
         self.team_pump(link);
     }
@@ -28,7 +33,7 @@ impl Session {
         self.busy = false;
         self.asks.clear();
         self.forget_runs();
-        self.forget_team();
+        self.forget_agents();
         self.log.stop();
         self.fail("The engine", "It stopped. Start triton-code again; --continue picks this conversation up.");
         self.quit();
@@ -40,7 +45,8 @@ impl Session {
         match (sent, outcome) {
             (Sent::Extend(step), outcome) => self.extended(link, step, outcome),
             (Sent::Helper { step, turn }, outcome) => self.helper_answered(link, &step, turn, outcome),
-            (Sent::Mate { id, turn }, outcome) => self.mate_answered(link, id, turn, outcome),
+            (Sent::Mate { id }, outcome) => self.mate_opened(link, id, outcome),
+            (Sent::Turn { id, words, starts }, outcome) => self.turn_answered(link, id, (words, starts), outcome),
             (sent, Ok(result)) => self.succeeded(link, sent, &result),
             (sent, Err(reason)) => self.refused_request(link, sent, &reason),
         }
@@ -71,14 +77,14 @@ impl Session {
                 self.release(link);
             }
             Sent::Skills => self.skills = skills_from(result),
-            Sent::Extend(_) | Sent::Helper { .. } | Sent::Mate { .. } | Sent::Team(_) | Sent::Reports | Sent::Other(_) => {}
+            Sent::Extend(_) | Sent::Helper { .. } | Sent::Mate { .. } | Sent::Turn { .. } | Sent::Team(_) | Sent::Reports | Sent::Other(_) => {}
         }
     }
 
     /// The engine refused what was asked.
     fn refused_request(&mut self, link: &mut dyn Link, sent: Sent, reason: &str) {
         match sent {
-            Sent::Skills | Sent::Extend(_) | Sent::Helper { .. } | Sent::Mate { .. } => {}
+            Sent::Skills | Sent::Extend(_) | Sent::Helper { .. } | Sent::Mate { .. } | Sent::Turn { .. } => {}
             Sent::Team(what) => self.fail(what, reason),
             // The message that follows them still runs.
             Sent::Reports => self.fail("Adding the helper agent's report", reason),
@@ -151,8 +157,8 @@ impl Session {
         if let Some(index) = self.run_of(params) {
             return self.helper_noticed(link, index, method, params);
         }
-        if let Some(index) = self.mate_of(params) {
-            return self.mate_noticed(link, index, method, params);
+        if let Some(index) = self.agent_of(params) {
+            return self.agent_noticed(link, index, method, params);
         }
         if self.is_gone(params) {
             return self.gone_noticed(link, method, params);
@@ -187,7 +193,7 @@ impl Session {
             self.note(&format!("{} Stopped", crate::look::WAVE));
         }
         (self.busy, self.shell, self.team.compacting) = (false, false, false);
-        // A teammate's question stays: its turn goes on.
+        // An agent's question stays: its turn goes on.
         self.asks.retain(|ask| ask.owner.is_some());
         self.halt_runs(link, false);
         if self.feed.failed {
