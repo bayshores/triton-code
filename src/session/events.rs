@@ -47,6 +47,7 @@ impl Session {
             (Sent::Helper { step, turn }, outcome) => self.helper_answered(link, &step, turn, outcome),
             (Sent::Mate { id }, outcome) => self.mate_opened(link, id, outcome),
             (Sent::Turn { id, words, starts }, outcome) => self.turn_answered(link, id, (words, starts), outcome),
+            (Sent::Job { number, stop }, outcome) => self.job_answered(number, stop, outcome),
             (sent, Ok(result)) => self.succeeded(link, sent, &result),
             (sent, Err(reason)) => self.refused_request(link, sent, &reason),
         }
@@ -78,14 +79,21 @@ impl Session {
             }
             Sent::Skills => self.skills = skills_from(result),
             Sent::Rewind { index, code } => self.reverted(link, index, code),
-            Sent::Extend(_) | Sent::Helper { .. } | Sent::Mate { .. } | Sent::Turn { .. } | Sent::Team(_) | Sent::Reports | Sent::Other(_) => {}
+            Sent::Extend(_)
+            | Sent::Helper { .. }
+            | Sent::Mate { .. }
+            | Sent::Turn { .. }
+            | Sent::Job { .. }
+            | Sent::Team(_)
+            | Sent::Reports
+            | Sent::Other(_) => {}
         }
     }
 
     /// The engine refused what was asked.
     fn refused_request(&mut self, link: &mut dyn Link, sent: Sent, reason: &str) {
         match sent {
-            Sent::Skills | Sent::Extend(_) | Sent::Helper { .. } | Sent::Mate { .. } | Sent::Turn { .. } => {}
+            Sent::Skills | Sent::Extend(_) | Sent::Helper { .. } | Sent::Mate { .. } | Sent::Turn { .. } | Sent::Job { .. } => {}
             Sent::Team(what) => self.fail(what, reason),
             // The message that follows them still runs.
             Sent::Reports => self.fail("Adding the helper agent's report", reason),
@@ -161,6 +169,9 @@ impl Session {
 
     /// The engine reports something and does not wait.
     fn noticed(&mut self, link: &mut dyn Link, method: &str, params: &Value) {
+        if method == "command/exec/outputDelta" {
+            return self.job_output(params);
+        }
         if let Some(index) = self.run_of(params) {
             return self.helper_noticed(link, index, method, params);
         }

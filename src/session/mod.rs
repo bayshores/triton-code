@@ -10,10 +10,12 @@ mod extend;
 mod fill;
 mod helpers;
 mod hooked;
+mod jobs;
 mod login;
 mod rewinding;
 mod slash;
 mod team;
+mod toggles;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -94,6 +96,8 @@ pub(crate) enum Sent {
     Team(&'static str),
     /// The engine forgets the turns from the checkpoint at `index` on; with `code` the files go back too.
     Rewind { index: usize, code: bool },
+    /// A background command with this number: the one that runs it, or (`stop`) the one that stops it.
+    Job { number: u64, stop: bool },
     /// Anything else; the words name it when it fails.
     Other(&'static str),
 }
@@ -288,6 +292,11 @@ impl Session {
         self.logging_out || self.sent.values().any(|sent| matches!(sent, Sent::Extend(_)))
     }
 
+    /// The id of the open conversation, once there is one.
+    pub fn thread_id(&self) -> Option<&str> {
+        self.thread.as_deref()
+    }
+
     /// The typed lines that wait for the turn in progress to end, oldest first.
     pub fn waiting_lines(&self) -> Vec<String> {
         self.waiting.iter().cloned().collect()
@@ -304,7 +313,8 @@ impl Session {
         self.log.user(shown);
         self.mark_message();
         self.hand_over_aside(link);
-        self.start_turn(link, text);
+        let text = self.with_job_reports(text);
+        self.start_turn(link, &text);
     }
 
     /// Start a turn with `text`, which the conversation already shows in some form.

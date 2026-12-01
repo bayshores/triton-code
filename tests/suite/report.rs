@@ -52,6 +52,8 @@ fn config_names_the_file_each_value_and_how_to_change_it() {
     assert!(text.contains("mode:         (not saved; auto is used)   change: /mode <mode>"));
     assert!(text.contains("effort:       (not saved; none is sent)   change: /effort low | high | default"), "{text}");
     assert!(text.contains("\nworkingWords: Surfing, Paddling   change: edit the file\n"));
+    assert!(text.contains("\nnotify:       (not saved; on is used)   change: /notify on | bell | off\n"), "{text}");
+    assert!(text.contains("\nstatusLine:   (not saved; none is shown)   change: edit the file (/statusline)\n"), "{text}");
     assert!(text.ends_with("autoUpdates:  (not saved; newer versions install themselves)   change: edit the file"), "{text}");
     let off = json!({ "autoUpdates": false });
     assert!(config_text(home, off.as_object().expect("an object")).contains("autoUpdates:  false (a newer version is only told)"));

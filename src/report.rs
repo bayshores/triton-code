@@ -98,6 +98,8 @@ pub fn config_text(home: &Path, settings: &Settings) -> String {
         ("effort", format!("{}   change: /effort low | high | default", saved("effort", "none is sent"))),
         ("mode", format!("{}   change: /mode <mode>", saved("mode", "auto is used"))),
         ("tui", format!("{}   change: /tui fullscreen | default", saved("tui", "fullscreen is used"))),
+        ("notify", format!("{}   change: /notify on | bell | off", saved("notify", "on is used"))),
+        ("statusLine", format!("{}   change: edit the file (/statusline)", saved("statusLine", "none is shown"))),
         ("workingWords", format!("{words}   change: edit the file")),
         ("autoUpdates", format!("{}   change: edit the file", auto_updates(settings))),
     ];

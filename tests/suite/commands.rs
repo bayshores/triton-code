@@ -42,6 +42,15 @@ fn help_lists_each_command_with_its_hint_then_the_keys() {
 }
 
 #[test]
+fn the_shell_commands_are_listed() {
+    let help = help_text();
+    assert!(help.contains("\n/bg [command]    run a shell command in the background; /bg lists them, /bg show|stop <n>\n"), "{help}");
+    assert!(help.contains("\n/notify [on|bell|off] show or set how the terminal is told"), "{help}");
+    assert!(help.contains("\n/statusline      show the status line command and how to set it\n"), "{help}");
+    assert!(is_command("/bg npm test") && is_command("/notify") && is_command("/statusline"));
+}
+
+#[test]
 fn init_becomes_a_request_to_the_agent_with_what_was_typed_after_it() {
     let plain = prompt_for(&parse_command("/init").expect("a command")).expect("a request");
     assert!(plain.starts_with("Look through this project and write an AGENTS.md"));

@@ -1,0 +1,4 @@
+{"method": "command/exec/outputDelta", "params": {"processId": "bg-1", "stream": "stdout", "deltaBase64": "b25lCg==", "capReached": false}, "emittedAtMs": 1796088977550}
+{"method": "command/exec/outputDelta", "params": {"processId": "bg-1", "stream": "stderr", "deltaBase64": "dHdvCg==", "capReached": false}, "emittedAtMs": 1796088978557}
+{"method": "command/exec/outputDelta", "params": {"processId": "bg-1", "stream": "stdout", "deltaBase64": "dGhyZWUKZm91cg==", "capReached": false}, "emittedAtMs": 1796088978557}
+{"method": "command/exec/outputDelta", "params": {"processId": "bg-2", "stream": "stdout", "deltaBase64": "c3RhcnQK", "capReached": false}, "emittedAtMs": 1796088978610}

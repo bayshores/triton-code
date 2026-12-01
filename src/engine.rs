@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -97,9 +98,13 @@ pub fn launch_args(config: &Config) -> Vec<String> {
 /// The running engine.
 pub struct Engine {
     child: Child,
-    input: ChildStdin,
+    /// None once it is closed, as the engine is left.
+    input: Option<ChildStdin>,
     next_id: u64,
 }
+
+/// How long the engine may take to end by itself once its input is closed.
+const LEAVE_WAIT: Duration = Duration::from_secs(1);
 
 impl Engine {
     /// Start the engine and greet it. Every line it writes goes to `sink`, from
@@ -124,7 +129,7 @@ impl Engine {
             return Err(Fault::Config("Cannot start the engine: no pipe to it".to_string()));
         };
         thread::spawn(move || pump(BufReader::new(output), sink));
-        let mut engine = Engine { child, input, next_id: 1 };
+        let mut engine = Engine { child, input: Some(input), next_id: 1 };
         engine.request("initialize", initialize_params(env!("CARGO_PKG_VERSION")));
         engine.write(&notice_line("initialized"));
         Ok(engine)
@@ -132,7 +137,9 @@ impl Engine {
 
     fn write(&mut self, line: &str) {
         // A failed write means the engine is gone; the reader reports `Closed`.
-        let _ = writeln!(self.input, "{line}").and_then(|()| self.input.flush());
+        if let Some(input) = self.input.as_mut() {
+            let _ = writeln!(input, "{line}").and_then(|()| input.flush());
+        }
     }
 }
 
@@ -160,7 +167,14 @@ impl Link for Engine {
 }
 
 impl Drop for Engine {
+    /// Close the engine's input and give it a moment to end by itself: it then
+    /// ends the background commands it runs, which a kill would leave running.
     fn drop(&mut self) {
+        drop(self.input.take());
+        let deadline = Instant::now() + LEAVE_WAIT;
+        while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

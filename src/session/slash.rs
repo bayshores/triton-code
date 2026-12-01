@@ -48,6 +48,8 @@ impl Session {
             "copy" => self.copy_command(None),
             "export" => self.export_command(None, &command.arg),
             "tui" => self.tui_command(&command.arg),
+            "notify" | "statusline" => self.toggle_command(&command.name, &command.arg),
+            "bg" => self.bg_command(link, &command.arg),
             "terminal-setup" => self.say(&setup_terminal(&Env::real(), enhanced_keys())),
             "quit" => self.quit(),
             _ => self.engine_command(link, &command),
