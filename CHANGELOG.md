@@ -4,7 +4,7 @@ Each version's section becomes its release notes on GitHub. Triton Code shows
 the `- ` lines once, on the first start of that version, and `/release-notes`
 shows them again.
 
-## Unreleased
+## 0.8.0
 
 - Go back to an earlier message: `esc` twice on an empty input, or `/rewind`. Choose the conversation, the code, or both.
 - `/rename <name>` names the conversation; `/resume` and `/status` show the name.
