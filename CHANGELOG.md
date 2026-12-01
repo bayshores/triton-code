@@ -11,3 +11,6 @@ shows them again.
 - `triton-code update` looks for a newer version now and installs it.
 - `/release-notes` shows what is new in this version, as shown once at its first start.
 - Turn the background install off with `TRITON_CODE_DISABLE_AUTOUPDATE=1` or `"autoUpdates": false` in `triton.json`.
+- Shift+Return makes a new line; `/terminal-setup` sets it up in VS Code, Cursor and Windsurf.
+- Ctrl+V attaches the picture on the clipboard as [Image #n]; a dragged or pasted image file is attached too.
+- A line that starts with a path such as /Users/x/shot.png is a message, not an unknown command.
