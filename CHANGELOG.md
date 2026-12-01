@@ -7,6 +7,9 @@ shows them again.
 ## Unreleased
 
 - Go back to an earlier message: `esc` twice on an empty input, or `/rewind`. Choose the conversation, the code, or both.
+- `ctrl+r` searches what you sent before; `enter` puts the match in the input to change.
+- `ctrl+g` opens the message in your own text editor (`$VISUAL`, `$EDITOR` or `vi`); its text comes back to the input.
+- `/vim` turns vim keys for the input on or off, and the choice is kept for the next start.
 
 ## 0.7.1
 

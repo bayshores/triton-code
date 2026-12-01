@@ -84,6 +84,10 @@ pub enum Edit {
     Escape,
     /// Attach the picture on the clipboard (Ctrl+V).
     PasteImage,
+    /// Search the earlier inputs (Ctrl+R).
+    Search,
+    /// Write the text in the person's own editor (Ctrl+G).
+    Outside,
 }
 
 /// The text being typed, and what was sent before.
@@ -204,6 +208,8 @@ impl Editor {
         match press {
             Press::Char('c') => return Edit::Interrupt,
             Press::Char('v') => return Edit::PasteImage,
+            Press::Char('r') => return Edit::Search,
+            Press::Char('g') => return Edit::Outside,
             Press::Char('d') if self.chars.is_empty() => return Edit::Eof,
             Press::Char('d') => self.remove(self.cursor, 1),
             Press::Char('j') => self.insert("\n"),

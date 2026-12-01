@@ -78,6 +78,10 @@ pub struct DockState<'a> {
     pub talk: Option<(&'a str, bool)>,
     /// What the look for a newer version found, told at the right of the status row.
     pub update: Option<&'a Found>,
+    /// With vim keys on, the vim mode ("NORMAL" or "INSERT") shown first on the mode row; "" when off.
+    pub vim: &'a str,
+    /// A search of the earlier inputs (Ctrl+R): what is searched for, and whether something matches.
+    pub search: Option<(&'a str, bool)>,
 }
 
 /// Where a character of the input is drawn.
@@ -138,7 +142,7 @@ pub struct Dock {
 const LIST_ROWS: usize = 6;
 pub(crate) const POINTER: &str = "▸";
 const HELP_COLUMN: usize = 30;
-const KEY_HELP: [(&str, &str); 15] = [
+const KEY_HELP: [(&str, &str); 17] = [
     ("/", "commands"),
     ("$", "skills"),
     ("@", "mention a file"),
@@ -147,6 +151,8 @@ const KEY_HELP: [(&str, &str); 15] = [
     ("esc", "stop the turn"),
     ("shift+enter", "new line"),
     ("↑ ↓", "history"),
+    ("ctrl+r", "search earlier inputs"),
+    ("ctrl+g", "write in your editor"),
     ("↓ enter", "open an agent"),
     ("esc esc", "clear the input"),
     ("tab", "fill in from the list"),
@@ -283,17 +289,25 @@ fn status_row(facts: &str, update: Option<&Found>, room: usize, ctx: &Ctx) -> St
     format!("{}{gap}{}", ctx.theme.paint(Tone::Grey, &left), ctx.theme.paint(tone, &line))
 }
 
-/// The mode in its color and what the keys do now; a notice or the shell hint takes its place.
+/// The mode in its color and what the keys do now; a search, a notice or the shell hint takes its place.
+/// With vim keys on, the vim mode comes first.
 fn mode_row(state: &DockState, room: usize, ctx: &Ctx) -> String {
+    if let Some((query, found)) = state.search {
+        let keys = if found { "ctrl+r older · enter takes it" } else { "nothing found · esc leaves" };
+        let row = clip_width(&format!("  search earlier: {query} · {keys}"), room);
+        return ctx.theme.paint(Tone::Accent, &row);
+    }
     if !state.notice.is_empty() {
         return ctx.theme.paint(Tone::Grey, &clip_width(&format!("  {}", state.notice), room));
     }
     if state.chars.first() == Some(&'!') {
         return ctx.theme.paint(Tone::Shell, &clip_width(&format!("  {SHELL_HINT}"), room));
     }
+    let vim = if state.vim.is_empty() { String::new() } else { format!("{} · ", state.vim) };
     let word = state.mode.word();
-    let rest = clip_width(&key_words(state), room.saturating_sub(2 + word.len()));
-    format!("  {}{}", ctx.theme.paint(mode_look(state.mode).tone, word), ctx.theme.paint(Tone::Grey, &rest))
+    let rest = clip_width(&key_words(state), room.saturating_sub(2 + vim.len() + word.len()));
+    let vim = if vim.is_empty() { vim } else { ctx.theme.paint(Tone::Accent, &vim) };
+    format!("  {vim}{}{}", ctx.theme.paint(mode_look(state.mode).tone, word), ctx.theme.paint(Tone::Grey, &rest))
 }
 
 /// What the keys do now, after the team's count when there is one.

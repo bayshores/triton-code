@@ -8,11 +8,13 @@
 mod agents;
 mod ask;
 mod full;
+mod typing;
 
 use std::path::{Path, PathBuf};
 
 use crate::branch::git_branch;
 use crate::commands::MenuItem;
+use crate::config::read_settings;
 use crate::dock::{Dock, DockState, build_dock, list_matches};
 use crate::editor::{Edit, Editor, Key, Press};
 use crate::files::{file_matches, fill_mention, list_files, mention_at};
@@ -25,8 +27,10 @@ use crate::rows::Ctx;
 use crate::rows::RowCache;
 use crate::screen::Painter;
 use crate::screen::Screen;
+use crate::search::Search;
 use crate::session::Session;
 use crate::view::{Frame, Scroll};
+use crate::vim::Vim;
 use agents::Chats;
 use ask::Dialog;
 
@@ -105,6 +109,12 @@ pub struct Tui {
     pending: String,
     /// How often the conversation was cut back, when it was last drawn.
     cuts: u64,
+    /// The search of the earlier inputs, while Ctrl+R has one open.
+    search: Option<Search>,
+    /// Vim keys, when they are on.
+    vim: Option<Vim>,
+    /// The text to write in the person's own editor, after Ctrl+G.
+    outside: Option<String>,
 }
 
 /// True when `at` is set and less than `span` milliseconds before `now`.
@@ -119,6 +129,7 @@ impl Tui {
         let mut editor = Editor::default();
         editor.set_history(load_inputs(home, cwd, PAST_INPUTS));
         let mut tui = Tui { editor, home: home.to_path_buf(), cwd: cwd.to_string(), branch: git_branch(Path::new(cwd)), view, keys, ..Tui::default() };
+        tui.vim = (read_settings(home).get("editorMode").and_then(|mode| mode.as_str()) == Some("vim")).then(Vim::default);
         tui.enter();
         tui
     }
@@ -158,7 +169,7 @@ impl Tui {
         let before = self.editor.text();
         if let Some(card) = session.asking().cloned() {
             self.dialog_key(&card, key, session, link, now);
-        } else if !self.row_key(key, session) && !self.panel_key(key, session) && !self.enter_row(key, session) {
+        } else if !self.search_key(key) && !self.row_key(key, session) && !self.panel_key(key, session) && !self.enter_row(key, session) {
             self.edit_key(key, session, link, now);
         }
         if self.editor.text() != before {
@@ -240,7 +251,7 @@ impl Tui {
     }
 
     fn edit_key(&mut self, key: Key, session: &mut Session, link: &mut dyn Link, now: u64) {
-        match self.editor.apply_key(key) {
+        match self.input_key(key) {
             Edit::Submit => self.submit(session, link),
             Edit::Interrupt => self.ctrl_c(session, link, now),
             Edit::Eof => session.quit(),
@@ -250,6 +261,8 @@ impl Tui {
                 self.editor.complete_shell();
             }
             Edit::PasteImage => self.paste_image(session, now),
+            Edit::Search => self.start_search(),
+            Edit::Outside => self.outside = Some(self.editor.text()),
             Edit::None => {}
         }
     }
@@ -261,6 +274,9 @@ impl Tui {
             return;
         }
         save_input(&self.home, &self.cwd, &text);
+        if crate::commands::parse_command(&text).is_some_and(|command| command.name == "vim") {
+            return self.vim_command(session);
+        }
         self.scroll.follow = true;
         self.send_line(session, link, &text);
     }
@@ -321,9 +337,8 @@ impl Tui {
     /// What the input area shows, without the lists made for one drawing. During a
     /// dialog the text and the cursor are the dialog's.
     fn state<'a>(&'a self, session: &'a Session, ctx: &Ctx) -> DockState<'a> {
-        let notice = if within(self.exit_at, ctx.now, EXIT_MS) { "Press ctrl+c again to exit" } else { "" };
         let dialog = self.dialog.as_ref();
-        let (chars, cursor) = dialog.map_or((self.editor.chars.as_slice(), self.editor.cursor), Dialog::line);
+        let (chars, cursor) = self.typed();
         DockState {
             mode: session.mode,
             model: &session.model,
@@ -343,11 +358,13 @@ impl Tui {
             rows: self.height.saturating_sub(1),
             locked: dialog.is_some_and(|dialog| dialog.locked),
             menu: self.menu,
-            menu_off: self.menu_off,
+            menu_off: self.menu_off || self.search.is_some(),
             help: self.help,
             team: session.team_counts(),
-            notice,
+            notice: if within(self.exit_at, ctx.now, EXIT_MS) { "Press ctrl+c again to exit" } else { "" },
             update: Some(&self.update),
+            vim: self.vim.as_ref().map_or("", Vim::word),
+            search: self.search.as_ref().map(|search| (search.query.as_str(), search.found)),
             ..DockState::default()
         }
     }

@@ -73,6 +73,26 @@ impl Tui {
         (self.frame, self.drawn) = (None, None);
     }
 
+    /// Give the terminal to another program for a while (the editor of Ctrl+G): the codes that put
+    /// it back as it was before the program drew. `resume` takes it again.
+    pub fn suspend(&mut self) -> String {
+        let codes = if self.owns_screen() { format!("{MOUSE_OFF}{SHOW_CURSOR}{}", alt_off(self.keys)) } else { self.screen.close() };
+        self.pending.push_str(&codes);
+        (self.frame, self.drawn) = (None, None);
+        std::mem::take(&mut self.pending)
+    }
+
+    /// Take the terminal back after `suspend`; the next frame draws everything again.
+    pub fn resume(&mut self) {
+        if self.owns_screen() {
+            self.pending.push_str(&format!("{}{MOUSE_ON}", alt_on(self.keys)));
+            self.painter.reset();
+        } else {
+            self.screen = Screen::default();
+        }
+        (self.frame, self.drawn) = (None, None);
+    }
+
     /// Change how the conversation is drawn, while running.
     pub fn set_view(&mut self, view: View, session: &mut Session) {
         if view == self.view {
