@@ -9,7 +9,7 @@ use crossterm::event::{
     PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement};
-use triton_code::args::{Flags, Mode, parse_args, usage_text};
+use triton_code::args::{Flags, Mode, OutputFormat, parse_args, usage_text};
 use triton_code::browser::open_address;
 use triton_code::clipboard::copy_text;
 use triton_code::clock::{now_ms, utc_offset};
@@ -63,7 +63,7 @@ fn run(argv: &[&str], env: &Env) -> Result<i32, Fault> {
     let place = Place { config: &config, env, cwd: &cwd, home: home_dir(), utc_offset: utc_offset(), theme };
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && env.get("TERM") != Some("dumb");
     match &flags.print {
-        Some(prompt) => one_shot(&place, prompt, flags.mode.unwrap_or(Mode::Supervised)),
+        Some(prompt) => one_shot(&place, prompt, flags.mode.unwrap_or(Mode::Supervised), flags.output_format),
         None if terminal && !flags.plain => live(&place, &flags),
         None => plain(&place, &flags),
     }
@@ -180,13 +180,14 @@ fn terminal_size() -> (usize, usize) {
     (usize::from(columns).clamp(20, 200), usize::from(rows).max(5))
 }
 
-fn one_shot(place: &Place, prompt: &str, mode: Mode) -> Result<i32, Fault> {
+fn one_shot(place: &Place, prompt: &str, mode: Mode, format: OutputFormat) -> Result<i32, Fault> {
+    let started = now_ms();
     let (sender, inbox) = mpsc::channel();
     let mut engine = place.engine(&sender)?;
     let mut out = std::io::stdout();
     let word = pick_word(&own_words(), f64::from(now_ms() as u32 % 1_000) / 1_000.0).done.clone();
     let config = &place.config;
-    let mut shot = OneShot::begin(&mut engine, place.cwd, prompt, mode, &config.model, config.effort.as_deref(), &word);
+    let mut shot = OneShot::begin(&mut engine, place.cwd, prompt, mode, &config.model, config.effort.as_deref(), &word).with_output(format, started);
     for event in inbox {
         let Event::Engine(incoming) = event else { continue };
         if let Step::Done(code) = shot.handle(&mut engine, incoming, &place.ctx(), &mut out) {

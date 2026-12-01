@@ -1,7 +1,7 @@
 //! One-shot mode: one message in, the conversation out, questions refused.
 
 use serde_json::json;
-use triton_code::args::Mode;
+use triton_code::args::{Mode, OutputFormat};
 use triton_code::oneshot::{OneShot, Step};
 use triton_code::protocol::Incoming;
 use triton_code::rows::Ctx;
@@ -118,4 +118,61 @@ fn a_request_the_engine_rejects_and_an_engine_that_stops_both_end_the_run() {
     assert_eq!(shot.handle(&mut link, rejected, &CTX, &mut out), Step::Done(1));
     assert_eq!(shot.handle(&mut link, Incoming::Closed, &CTX, &mut out), Step::Done(1));
     assert_eq!(String::from_utf8(out).unwrap(), "unknown model\nThe engine stopped before it answered.\n");
+}
+
+/// Play a recording through a one-shot run that prints `format`; the exit code and what was printed.
+fn played_as(name: &str, format: OutputFormat) -> (i32, String) {
+    let mut link = FakeLink::default();
+    let mut shot = OneShot::begin(&mut link, "/work", "say hi", Mode::Supervised, "api-glm-5.3", None, "Surfed").with_output(format, 0);
+    let mut out = Vec::new();
+    let opened = Incoming::Answer { id: 1, outcome: Ok(json!({ "thread": { "id": "t1" } })) };
+    shot.handle(&mut link, opened, &Ctx { now: 1_000, ..CTX }, &mut out);
+    for (method, params) in recorded(name) {
+        if let Step::Done(code) = shot.handle(&mut link, notice(&method, params), &Ctx { now: 2_500, ..CTX }, &mut out) {
+            return (code, String::from_utf8(out).expect("text"));
+        }
+    }
+    panic!("the recording has no end of turn");
+}
+
+#[test]
+fn json_prints_one_object_at_the_end_with_the_last_answer() {
+    let (code, out) = played_as("basic", OutputFormat::Json);
+    assert_eq!(code, 0);
+    assert_eq!(out.lines().count(), 1, "{out}");
+    let result: serde_json::Value = serde_json::from_str(&out).expect("one JSON object");
+    assert_eq!(result["type"], "result");
+    assert_eq!(result["result"], "1\n2\n3\n4\n5\ndone");
+    assert_eq!(result["status"], "completed");
+    assert_eq!(result["duration_ms"], 2_500);
+    assert_eq!(result["thread_id"], "t1");
+    assert_eq!(result["refused"], 0);
+    assert!(result["tokens"].as_u64().is_some_and(|tokens| tokens > 11_000), "{result}");
+}
+
+#[test]
+fn stream_json_prints_each_notice_as_a_line_then_the_same_object() {
+    let (code, out) = played_as("basic", OutputFormat::StreamJson);
+    assert_eq!(code, 0);
+    let lines: Vec<serde_json::Value> = out.lines().map(|line| serde_json::from_str(line).expect("a JSON line")).collect();
+    assert_eq!(lines.len(), recorded("basic").len() + 1);
+    assert_eq!(lines[0]["method"], "turn/started");
+    assert_eq!(lines[0]["params"], recorded("basic")[0].1);
+    assert_eq!(lines.last().map(|last| last["result"].clone()), Some(json!("1\n2\n3\n4\n5\ndone")));
+}
+
+#[test]
+fn in_json_a_failed_run_still_ends_with_the_object_and_says_why() {
+    let mut link = FakeLink::default();
+    let mut shot = OneShot::begin(&mut link, "/work", "say hi", Mode::Supervised, "api-glm-5.3", None, "Surfed").with_output(OutputFormat::Json, 0);
+    let mut out = Vec::new();
+    let ask = Incoming::Ask { id: json!(0), method: "item/commandExecution/requestApproval".to_string(), params: json!({}) };
+    shot.handle(&mut link, ask, &CTX, &mut out);
+    assert_eq!(shot.handle(&mut link, Incoming::Closed, &CTX, &mut out), Step::Done(1));
+    let result: serde_json::Value = serde_json::from_str(&String::from_utf8(out).unwrap()).expect("one JSON object");
+    assert_eq!(
+        (result["status"].clone(), result["error"].clone(), result["refused"].clone()),
+        (json!("error"), json!("The engine stopped before it answered."), json!(1))
+    );
+    assert_eq!(result["result"], "");
 }
