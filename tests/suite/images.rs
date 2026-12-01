@@ -15,8 +15,11 @@ fn a_pasted_text_of_image_files_gives_their_paths() {
     assert_eq!(image_paths(&format!(" {shot_text}\n")), vec![shot.clone()]);
     assert_eq!(image_paths(&format!("'{spaced_text}'")), vec![spaced.clone()]);
     assert_eq!(image_paths(&format!("\"{spaced_text}\"")), vec![spaced.clone()]);
-    assert_eq!(image_paths(&spaced_text.replace(' ', "\\ ")), vec![spaced.clone()]);
-    assert_eq!(image_paths(&format!("{shot_text} {}", spaced_text.replace(' ', "\\ "))), [shot.clone(), spaced]);
+    if !cfg!(windows) {
+        assert_eq!(image_paths(&spaced_text.replace(' ', "\\ ")), vec![spaced.clone()]);
+        assert_eq!(image_paths(&format!("{shot_text} {}", spaced_text.replace(' ', "\\ "))), [shot.clone(), spaced.clone()]);
+    }
+    assert_eq!(image_paths(&format!("{shot_text} \"{spaced_text}\"")), [shot.clone(), spaced]);
     assert_eq!(image_paths(&format!("file://{shot_text}")), vec![shot.clone()]);
 }
 

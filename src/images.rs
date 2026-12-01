@@ -39,12 +39,13 @@ fn is_image(path: &Path) -> bool {
     ending.is_some_and(|ending| ENDINGS.contains(&ending.as_str())) && path.is_file()
 }
 
-/// Split as a shell does: spaces part words, except after a backslash or inside quotes.
+/// Split as a shell does: spaces part words, except inside quotes or after a backslash
+/// (not on Windows, where a backslash parts folders and a dragged path comes in quotes).
 fn words(text: &str) -> Vec<String> {
     let (mut words, mut word, mut quote, mut chars) = (Vec::new(), String::new(), None, text.chars());
     while let Some(character) = chars.next() {
         match (character, quote) {
-            ('\\', None) => word.extend(chars.next()),
+            ('\\', None) if !cfg!(windows) => word.extend(chars.next()),
             ('\'' | '"', None) => quote = Some(character),
             (_, Some(open)) if character == open => quote = None,
             (_, None) if character.is_whitespace() => words.extend((!word.is_empty()).then(|| std::mem::take(&mut word))),
