@@ -4,7 +4,7 @@ Each version's section becomes its release notes on GitHub. Triton Code shows
 the `- ` lines once, on the first start of that version, and `/release-notes`
 shows them again.
 
-## Unreleased
+## 0.8.21
 
 - In plan mode, a placeholder plan (empty, a few words, or one `[...]` line) is no longer put to you to approve: the agent is asked once to do its research and write the real plan.
 
