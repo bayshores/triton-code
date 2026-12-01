@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "triton-code"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "crossterm",
  "serde_json",
