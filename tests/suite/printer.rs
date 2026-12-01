@@ -55,3 +55,15 @@ fn after_a_clear_the_header_is_not_printed_again() {
     log.user("two");
     assert_eq!(flushed(&mut printer, &log).0, "\n▌ two\n");
 }
+
+#[test]
+fn after_a_cut_what_is_left_is_not_printed_again() {
+    let (mut log, mut printer) = (Transcript::new(Collapse::None), Printer::default());
+    log.banner(BannerInfo::default());
+    log.user("one");
+    log.user("two");
+    flushed(&mut printer, &log);
+    log.cut(2);
+    log.user("three");
+    assert_eq!(flushed(&mut printer, &log).0, "\n▌ three\n");
+}

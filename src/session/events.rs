@@ -77,6 +77,7 @@ impl Session {
                 self.release(link);
             }
             Sent::Skills => self.skills = skills_from(result),
+            Sent::Rewind { index, code } => self.reverted(link, index, code),
             Sent::Extend(_) | Sent::Helper { .. } | Sent::Mate { .. } | Sent::Turn { .. } | Sent::Team(_) | Sent::Reports | Sent::Other(_) => {}
         }
     }
@@ -100,6 +101,10 @@ impl Session {
             }
             Sent::Threads => {
                 self.fail("Listing the conversations", reason);
+                self.release(link);
+            }
+            Sent::Rewind { .. } => {
+                self.fail("Going back", reason);
                 self.release(link);
             }
             Sent::Other(what) => self.request_failed(link, what, reason),
@@ -127,14 +132,16 @@ impl Session {
 
     /// Put the turns of an earlier conversation into this one.
     fn replay(&mut self, turns: &Value) {
-        let items = turns.as_array().into_iter().flatten().flat_map(|turn| turn["items"].as_array().into_iter().flatten());
-        for item in items {
-            if item["type"] != "userMessage" {
-                feed("item/completed", &serde_json::json!({ "item": item }), &mut self.log, &mut self.feed);
-                continue;
+        for turn in turns.as_array().into_iter().flatten() {
+            for item in turn["items"].as_array().into_iter().flatten() {
+                if item["type"] != "userMessage" {
+                    feed("item/completed", &serde_json::json!({ "item": item }), &mut self.log, &mut self.feed);
+                    continue;
+                }
+                let said: Vec<&str> = item["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect();
+                self.log.user(&said.join("\n"));
+                self.log.points.open_unknown(text(turn, "id"), &said.join("\n"), self.log.entries.len() - 1);
             }
-            let said: Vec<&str> = item["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect();
-            self.log.user(&said.join("\n"));
         }
         self.log.stop();
     }
@@ -163,10 +170,14 @@ impl Session {
         if self.is_gone(params) {
             return self.gone_noticed(link, method, params);
         }
+        self.watch_files(method, params);
         feed(method, params, &mut self.log, &mut self.feed);
         let item = &params["item"];
         match method {
-            "turn/started" => self.busy = true,
+            "turn/started" => {
+                self.busy = true;
+                self.turn_opened(params);
+            }
             "item/completed" if item["type"] == "plan" => {
                 self.plan = text(item, "text").to_string();
                 self.plan_fresh = true;

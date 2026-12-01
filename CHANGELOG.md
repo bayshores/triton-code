@@ -4,6 +4,10 @@ Each version's section becomes its release notes on GitHub. Triton Code shows
 the `- ` lines once, on the first start of that version, and `/release-notes`
 shows them again.
 
+## Unreleased
+
+- Go back to an earlier message: `esc` twice on an empty input, or `/rewind`. Choose the conversation, the code, or both.
+
 ## 0.7.1
 
 - On Windows, an image file dragged into the terminal is now attached as a picture: the backslashes in its path are kept.

@@ -280,8 +280,14 @@ pub struct Transcript {
     pub entries: Vec<Entry>,
     /// Goes up with every change.
     pub version: u64,
-    /// Goes up when the conversation is cleared.
+    /// Goes up when the conversation is cleared or cut back.
     pub epoch: u64,
+    /// Goes up when the conversation is cut back to an earlier message.
+    pub cuts: u64,
+    /// How many entries the last clear or cut kept; they were shown already.
+    pub kept: usize,
+    /// The messages sent, to go back to, with the files their turns changed.
+    pub points: crate::rewind::Checkpoints,
     /// Named on each answer in the detail view.
     pub model: String,
     /// Which steps are gathered into groups from now on.
@@ -299,7 +305,8 @@ impl Transcript {
     /// An empty conversation.
     pub fn new(collapse: Collapse) -> Transcript {
         let (entries, model) = (Vec::new(), String::new());
-        Transcript { entries, version: 0, epoch: 0, model, collapse, now: 0, streamed: false, next_uid: 1 }
+        let points = crate::rewind::Checkpoints::default();
+        Transcript { entries, version: 0, epoch: 0, cuts: 0, kept: 0, points, model, collapse, now: 0, streamed: false, next_uid: 1 }
     }
 
     /// Show a step or a group of quiet steps in full, or short again. False when the item is neither.
@@ -527,8 +534,14 @@ impl Transcript {
     /// Start over, keeping the header.
     pub fn clear(&mut self) {
         self.entries.retain(|entry| matches!(entry.item, Item::Banner(_)));
-        self.epoch += 1;
-        self.version += 1;
+        self.points = crate::rewind::Checkpoints::default();
+        (self.kept, self.epoch, self.version) = (self.entries.len(), self.epoch + 1, self.version + 1);
+    }
+
+    /// Go back to before the entry at `row`: it and everything after it are taken out.
+    pub fn cut(&mut self, row: usize) {
+        self.entries.truncate(row);
+        (self.kept, self.epoch, self.cuts, self.version) = (self.entries.len(), self.epoch + 1, self.cuts + 1, self.version + 1);
     }
 
     /// Whatever is being added to is finished: the next thing starts a new item.

@@ -81,8 +81,17 @@ fn approval_parts(card: &Card, state: &DockState, room: usize, ctx: &Ctx) -> Par
         let detail = card.details.get(index).map_or("", String::as_str);
         answer_rows(("", label), detail, index, index == state.choice, room, ctx)
     };
-    let word = if card.kind == CardKind::Form { "answer" } else { "approve" };
-    let foot = foot_rows(" ↑↓ choose · enter confirm · 1-9 pick · esc says no", state.locked, room, ctx);
+    let word = match card.kind {
+        CardKind::Form => "answer",
+        CardKind::Rewind => "rewind",
+        _ => "approve",
+    };
+    let keys = if card.kind == CardKind::Rewind {
+        " ↑↓ choose · enter confirm · 1-9 pick · esc cancels"
+    } else {
+        " ↑↓ choose · enter confirm · 1-9 pick · esc says no"
+    };
+    let foot = foot_rows(keys, state.locked, room, ctx);
     Parts { answers: card.options.iter().enumerate().map(answer).collect(), foot, ..card_parts(card, word, room, ctx) }
 }
 

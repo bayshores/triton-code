@@ -105,7 +105,7 @@ switches to full.
 | `!` | run a shell command yourself; the agent sees the output |
 | `\` then `enter` | new line |
 | `↓` then `enter`, or click a name | open a helper's or teammate's chat; see [Talking to an agent](#talking-to-an-agent) |
-| `esc` | stop what is working, teammates too; twice clears the input. In an agent's chat: go back |
+| `esc` | stop what is working, teammates too; twice clears the input, or on an empty input goes back to an earlier message. In an agent's chat: go back |
 | `ctrl+o` | show everything in full: thinking, steps, results. `/` searches |
 | `pgup` `pgdn` | scroll the conversation; the mouse wheel works too |
 | click | open or close a step or a group of steps |
@@ -115,6 +115,20 @@ switches to full.
 
 The interface takes the whole screen. `/tui default` keeps the conversation in
 the terminal's own scrollback instead; `/tui fullscreen` switches back.
+
+## Going back
+
+`esc` twice on an empty input, or `/rewind`, lists your messages, newest first.
+Pick one, then pick what goes back to just before it:
+
+- **Conversation and code**: the later turns are removed, the files the agent
+  changed since are put back, and your message returns to the input.
+- **Conversation only**: the files stay as they are now.
+- **Code only**: the conversation stays.
+
+Only the agent's own file edits are put back. What a shell command changed, and
+edits made outside Triton Code, stay. In a resumed conversation the turns from
+before the resume go back without their files.
 
 ## Questions
 

@@ -5,7 +5,7 @@
 use std::io::Write;
 
 use crate::rows::{Ctx, spaced_rows, stable_count};
-use crate::transcript::{Item, Transcript, is_settled};
+use crate::transcript::{Transcript, is_settled};
 
 /// Where printing stands.
 #[derive(Clone, Copy, Debug, Default)]
@@ -36,14 +36,13 @@ impl Printer {
         self.pending(log, ctx)
     }
 
-    /// After a clear only the header is left, and it is already out.
+    /// After a clear or a cut, what is left is already out.
     fn start_over(&mut self, log: &Transcript) {
         if self.epoch == log.epoch {
             return;
         }
         self.epoch = log.epoch;
-        let first = log.entries.iter().position(|entry| !matches!(entry.item, Item::Banner(_)));
-        self.next = self.next.min(first.unwrap_or(log.entries.len()));
+        self.next = self.next.min(log.kept);
         self.printed = 0;
     }
 

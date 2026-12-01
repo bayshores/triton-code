@@ -44,6 +44,7 @@ pub mod pointer;
 pub mod printer;
 pub mod protocol;
 pub mod report;
+pub mod rewind;
 pub mod rows;
 pub mod screen;
 pub mod servers;

@@ -33,7 +33,8 @@ use ask::Dialog;
 /// A dialog takes no answer this long after it appears, and after any key that is
 /// not for it, so typing cannot answer it.
 const GUARD_MS: u64 = 500;
-/// A second Escape this soon clears the input; a second Ctrl+C this soon exits.
+/// A second Escape this soon clears the input, or on an empty one goes back to an earlier message;
+/// a second Ctrl+C this soon exits.
 const DOUBLE_ESC_MS: u64 = 800;
 const EXIT_MS: u64 = 2_000;
 /// The most files offered for one "@" mention, and the most files read for it.
@@ -102,6 +103,8 @@ pub struct Tui {
     cache: RowCache,
     /// Codes that switch the terminal between views, written with the next frame.
     pending: String,
+    /// How often the conversation was cut back, when it was last drawn.
+    cuts: u64,
 }
 
 /// True when `at` is set and less than `span` milliseconds before `now`.
@@ -128,6 +131,10 @@ impl Tui {
         self.busy_since = session.busy.then(|| self.busy_since.unwrap_or(now));
         self.sync_agents(session, now);
         self.sync_dialog(session, now);
+        if session.log.cuts != self.cuts {
+            self.cuts = session.log.cuts;
+            self.after_cut();
+        }
     }
 
     /// One step of the animation.
@@ -277,7 +284,7 @@ impl Tui {
     }
 
     /// Escape: leave shell mode; leave an agent's chat; stop what works; when idle, a second press clears
-    /// what is typed.
+    /// what is typed, or on an empty input asks which message to go back to.
     fn escape(&mut self, session: &mut Session, link: &mut dyn Link, now: u64) {
         if self.editor.text() == "!" {
             return self.editor.set_text("");
@@ -290,7 +297,9 @@ impl Tui {
             return;
         }
         let second = within(self.esc_at, now, DOUBLE_ESC_MS);
-        if second {
+        if second && self.editor.chars.is_empty() {
+            session.rewind();
+        } else if second {
             self.editor.set_text("");
         }
         self.esc_at = (!second).then_some(now);

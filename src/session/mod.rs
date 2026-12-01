@@ -11,6 +11,7 @@ mod fill;
 mod helpers;
 mod hooked;
 mod login;
+mod rewinding;
 mod slash;
 mod team;
 
@@ -53,6 +54,8 @@ pub enum Effect {
     Logout(String),
     /// Open the chat of the agent with this number.
     Watch(u64),
+    /// Put this text in the input, to change and send again.
+    Fill(String),
 }
 
 /// A skill the engine found.
@@ -89,6 +92,8 @@ pub(crate) enum Sent {
     Turn { id: u64, words: Vec<String>, starts: bool },
     /// A request for a team that matters only when it fails; the words name it.
     Team(&'static str),
+    /// The engine forgets the turns from the checkpoint at `index` on; with `code` the files go back too.
+    Rewind { index: usize, code: bool },
     /// Anything else; the words name it when it fails.
     Other(&'static str),
 }
@@ -275,7 +280,7 @@ impl Session {
     /// conversation is open yet, or the list of conversations, or an answer
     /// to `/mcp` or `/plugins`, is on its way.
     pub fn must_wait(&self) -> bool {
-        self.busy || self.thread.is_none() || self.extending() || self.sent.values().any(|sent| *sent == Sent::Threads)
+        self.busy || self.thread.is_none() || self.extending() || self.sent.values().any(|sent| matches!(sent, Sent::Threads | Sent::Rewind { .. }))
     }
 
     /// True while a step of `/mcp` or `/plugins` waits for the engine's answer, or a logout runs.
@@ -297,6 +302,7 @@ impl Session {
     pub(crate) fn send(&mut self, link: &mut dyn Link, shown: &str, text: &str) {
         self.heard();
         self.log.user(shown);
+        self.mark_message();
         self.hand_over_aside(link);
         self.start_turn(link, text);
     }

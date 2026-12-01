@@ -39,7 +39,7 @@ pub struct MenuItem {
 /// A command as listed: its name, what may follow it, and what it does.
 type Entry = (&'static str, &'static str, &'static str);
 
-const ENTRIES: [Entry; 28] = [
+const ENTRIES: [Entry; 29] = [
     ("help", "", "Show the commands and the keys"),
     ("model", "[name]", "Show or switch the model"),
     ("effort", "[level]", "Show or set how long the model thinks: low | high | default"),
@@ -54,6 +54,7 @@ const ENTRIES: [Entry; 28] = [
     ("team", "[name]", "List your teammates, or open one's chat; /team stop <name> ends it"),
     ("tell", "<name> <message>", "Write to a helper or a teammate"),
     ("resume", "[n]", "List saved conversations, or resume one"),
+    ("rewind", "", "Go back to an earlier message: the conversation, the code, or both"),
     ("compact", "", "Summarize the conversation to free up room"),
     ("status", "", "Show the model, the mode, the gateway and the folders"),
     ("usage", "", "Show the tokens used and how full the conversation is"),
@@ -75,11 +76,12 @@ It is read at the start of every session, so keep it short: what the project is,
 test and run it, how the code is laid out, and the conventions that cannot be seen from the code itself. \
 Do not list every file and leave out general advice.";
 
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 10] = [
     "shift+enter      new line; also \\ then enter, option+enter or ctrl+j (/terminal-setup)",
     "ctrl+v           attach the picture on the clipboard; a pasted image path is attached too",
     "!<command>       run a shell command here; the agent sees the output",
     "@<file>          name a file; Tab picks from the list",
+    "esc esc          on an empty input: go back to an earlier message (/rewind)",
     "↓ then enter     open a helper's or teammate's chat; esc goes back",
     "ctrl+o           show everything in full: thinking, steps, results",
     "pgup / pgdn      scroll the conversation in full screen; the wheel works too",

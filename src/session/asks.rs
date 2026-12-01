@@ -29,6 +29,8 @@ pub(super) enum Wanted {
     Agree { id: Value, item: String, address: Option<String> },
     /// Whether to carry out the plan; nothing waits for it in the engine.
     Plan,
+    /// A step of going back to an earlier message; nothing waits for it in the engine.
+    Rewind(super::rewinding::Rewinding),
 }
 
 /// One question for the user.
@@ -221,6 +223,7 @@ impl Session {
             Wanted::Form(filling) => self.fill(link, filling, answer, choice),
             Wanted::Agree { id, item, address } => self.agree(link, (&id, &item), address, answer),
             Wanted::Plan => self.start_plan(link, answer),
+            Wanted::Rewind(step) => self.rewind_answer(link, step, answer, choice),
         }
         self.after_answer(link);
     }

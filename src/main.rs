@@ -162,7 +162,7 @@ impl Place<'_> {
                     open_address(self.env, &address);
                 }
                 Effect::Logout(name) => self.log_out(sender, name),
-                Effect::SetView(_) | Effect::Watch(_) => {}
+                Effect::SetView(_) | Effect::Watch(_) | Effect::Fill(_) => {}
             }
         }
         farewell
@@ -394,6 +394,9 @@ fn follow(place: &Place, tui: &mut Tui, session: &mut Session) {
     }
     if let Some(Effect::Watch(id)) = session.effects.iter().find(|effect| matches!(effect, Effect::Watch(_))) {
         tui.open_chat(Some(*id), session);
+    }
+    if let Some(Effect::Fill(text)) = session.effects.iter().find(|effect| matches!(effect, Effect::Fill(_))) {
+        tui.editor.set_text(text);
     }
 }
 

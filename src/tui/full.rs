@@ -6,6 +6,7 @@ use crate::editor::{Key, Press};
 use crate::files::fill_mention;
 use crate::pager::{Pager, pager_frame, pager_key, pager_page, pager_scroll};
 use crate::pointer::{Mouse, PointerAct};
+use crate::printer::Printer;
 use crate::protocol::Link;
 use crate::rows::{Ctx, layout_owned};
 use crate::screen::Screen;
@@ -34,6 +35,8 @@ fn alt_off(keys: bool) -> String {
 const MOUSE_ON: &str = "\u{1b}[?1000h\u{1b}[?1002h\u{1b}[?1006h";
 const MOUSE_OFF: &str = "\u{1b}[?1006l\u{1b}[?1002l\u{1b}[?1000l";
 const SHOW_CURSOR: &str = "\u{1b}[?25h";
+/// Clear the screen and the terminal's scrollback, and go to the top.
+const CLEAR_ALL: &str = "\u{1b}[H\u{1b}[2J\u{1b}[3J";
 
 impl Tui {
     /// How the conversation is drawn now.
@@ -81,6 +84,18 @@ impl Tui {
         self.view = view;
         session.set_collapse(self.collapse());
         self.enter();
+    }
+
+    /// The conversation was cut back to an earlier message. In scrollback what was printed cannot be
+    /// taken back, so the terminal is cleared and the conversation printed again.
+    pub(super) fn after_cut(&mut self) {
+        self.close_pager();
+        self.scroll.follow = true;
+        if self.view == View::Scrollback {
+            let erase = self.screen.close();
+            self.pending.push_str(&format!("{erase}{CLEAR_ALL}"));
+            (self.screen, self.printer, self.drawn) = (Screen::default(), Printer::default(), None);
+        }
     }
 
     /// Take a screen of the program's own with the mouse, or give it back: for an agent's chat in scrollback.

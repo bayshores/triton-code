@@ -45,6 +45,8 @@ pub enum CardKind {
     Form,
     /// A web address an MCP server asks to open.
     Link,
+    /// Going back to an earlier message.
+    Rewind,
 }
 
 /// An approval dialog.

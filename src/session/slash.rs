@@ -19,7 +19,7 @@ use crate::report::{Status, config_text, export_name, export_text, instruction_f
 use crate::terminal_setup::setup_terminal;
 
 /// Commands that need the engine between turns.
-const BETWEEN_TURNS: [&str; 4] = ["compact", "init", "resume", "clear"];
+const BETWEEN_TURNS: [&str; 5] = ["compact", "init", "resume", "clear", "rewind"];
 
 impl Session {
     /// Run a slash command. It is answered at once, even during a turn.
@@ -65,10 +65,12 @@ impl Session {
             }
             "init" => {
                 let prompt = prompt_for(command).unwrap_or_default();
+                self.mark_message();
                 self.start_turn(link, &prompt);
             }
             "resume" => self.resume_command(link, &command.arg),
             "clear" => self.clear_command(link),
+            "rewind" => self.rewind(),
             name => self.unknown_command(name),
         }
     }

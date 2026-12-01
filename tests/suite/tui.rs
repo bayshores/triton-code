@@ -293,6 +293,41 @@ fn sent_lines_are_saved_and_are_there_for_the_up_arrow_in_the_next_session() {
 }
 
 #[test]
+fn on_an_empty_input_two_escapes_ask_which_message_to_go_back_to() {
+    let mut rig = rig("tui-rewind-keys");
+    rig.press(Press::Escape);
+    rig.now += 300;
+    rig.press(Press::Escape);
+    assert!(rig.session.asking().is_none(), "no message yet: nothing to go back to");
+    rig.start_turn();
+    rig.notice("turn/completed", json!({ "turn": { "status": "completed", "durationMs": 10 } }));
+    rig.now += 1_000;
+    rig.press(Press::Escape);
+    rig.now += 300;
+    rig.press(Press::Escape);
+    assert_eq!(rig.session.asking().map(|card| card.options.clone()), Some(vec!["go".to_string(), "Cancel".to_string()]));
+}
+
+#[test]
+fn going_back_in_scrollback_clears_the_terminal_and_prints_the_conversation_again() {
+    let mut rig = rig("tui-rewind-draw");
+    rig.tui.draw(&rig.session, &ctx(rig.now), 40);
+    rig.start_turn();
+    rig.notice("item/completed", json!({ "item": { "type": "agentMessage", "id": "m1", "text": "Done." } }));
+    rig.notice("turn/completed", json!({ "turn": { "status": "completed", "durationMs": 10 } }));
+    rig.tui.draw(&rig.session, &ctx(rig.now), 40);
+    rig.session.rewind();
+    rig.session.answer(&mut rig.link, 0);
+    rig.session.answer(&mut rig.link, 0);
+    let asked = rig.link.requests.len() as u64;
+    rig.session.incoming(&mut rig.link, Incoming::Answer { id: asked, outcome: Ok(json!({})) });
+    let again = rig.tui.draw(&rig.session, &ctx(rig.now), 40);
+    assert!(again.contains("\u{1b}[3J"), "{again:?}");
+    let shown = strip_ansi(&again);
+    assert!(shown.contains("Triton Code 0.1.0") && shown.contains("Went back to before your message") && !shown.contains("Done."), "{shown:?}");
+}
+
+#[test]
 fn final_rows_are_printed_once_and_rows_that_can_change_stay_above_the_input() {
     let mut rig = rig("tui-draw");
     let first = strip_ansi(&rig.tui.draw(&rig.session, &ctx(rig.now), 40));
