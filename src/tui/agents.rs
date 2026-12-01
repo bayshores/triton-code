@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use super::{Tui, View};
 use crate::agent_bar::Bar;
 use crate::approval::CardKind;
+use crate::commands::is_slash_line;
 use crate::dock::DockState;
 use crate::editor::{Key, Press};
 use crate::protocol::Link;
@@ -134,7 +135,7 @@ impl Tui {
     /// line runs in the main chat, except those about the open chat.
     pub(super) fn send_line(&mut self, session: &mut Session, link: &mut dyn Link, text: &str) {
         if let Some(id) = self.chats.shown {
-            if !text.trim_start().starts_with('/') && shell_command(text).is_none() {
+            if !is_slash_line(text) && shell_command(text).is_none() {
                 return session.tell_agent(link, id, text.trim());
             }
             if session.chat_command(id, text.trim()) {

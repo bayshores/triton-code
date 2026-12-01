@@ -1,6 +1,8 @@
 //! The line editor behind the input: what each key does to the text being typed.
 //! Text is kept as characters so an emoji is one step, not several.
 
+use crate::images::tag_before;
+
 /// A key, without its modifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
@@ -80,6 +82,8 @@ pub enum Edit {
     Cycle,
     /// Handle Escape.
     Escape,
+    /// Attach the picture on the clipboard (Ctrl+V).
+    PasteImage,
 }
 
 /// The text being typed, and what was sent before.
@@ -199,6 +203,7 @@ impl Editor {
         let end = self.chars.len();
         match press {
             Press::Char('c') => return Edit::Interrupt,
+            Press::Char('v') => return Edit::PasteImage,
             Press::Char('d') if self.chars.is_empty() => return Edit::Eof,
             Press::Char('d') => self.remove(self.cursor, 1),
             Press::Char('j') => self.insert("\n"),
@@ -221,7 +226,10 @@ impl Editor {
             Press::Right => self.cursor = (self.cursor + 1).min(self.chars.len()),
             Press::Home => self.cursor = 0,
             Press::End => self.cursor = self.chars.len(),
-            Press::Backspace if self.cursor > 0 => self.remove(self.cursor - 1, 1),
+            Press::Backspace if self.cursor > 0 => {
+                let size = tag_before(&self.chars, self.cursor).max(1);
+                self.remove(self.cursor - size, size);
+            }
             Press::Delete => self.remove(self.cursor, 1),
             Press::Up => self.recall(false),
             Press::Down => self.recall(true),

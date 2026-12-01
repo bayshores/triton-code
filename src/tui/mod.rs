@@ -64,6 +64,7 @@ impl View {
 pub struct Tui {
     /// The text being typed.
     pub editor: Editor,
+    keys: bool,
     home: PathBuf,
     cwd: String,
     branch: String,
@@ -108,10 +109,11 @@ fn within(at: Option<u64>, now: u64, span: u64) -> bool {
 
 impl Tui {
     /// An interface for the folder `cwd`, drawn as `view`; earlier inputs come from Triton's `home`.
-    pub fn new(home: &Path, cwd: &str, view: View) -> Tui {
+    /// `keys` is true when the terminal was asked for the enhanced key codes (Shift+Return told apart).
+    pub fn new(home: &Path, cwd: &str, view: View, keys: bool) -> Tui {
         let mut editor = Editor::default();
         editor.set_history(load_inputs(home, cwd, PAST_INPUTS));
-        let mut tui = Tui { editor, home: home.to_path_buf(), cwd: cwd.to_string(), branch: git_branch(Path::new(cwd)), view, ..Tui::default() };
+        let mut tui = Tui { editor, home: home.to_path_buf(), cwd: cwd.to_string(), branch: git_branch(Path::new(cwd)), view, keys, ..Tui::default() };
         tui.enter();
         tui
     }
@@ -238,6 +240,7 @@ impl Tui {
             Edit::Complete => {
                 self.editor.complete_shell();
             }
+            Edit::PasteImage => self.paste_image(session, now),
             Edit::None => {}
         }
     }

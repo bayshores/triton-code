@@ -10,10 +10,13 @@ use crate::args::Mode;
 use crate::commands::{Command, mode_from_name, parse_command, prompt_for};
 use crate::config::read_settings;
 use crate::engine::engine_home;
+use crate::env::Env;
+use crate::keys::enhanced_keys;
 use crate::levels;
 use crate::outcome::count;
 use crate::protocol::Link;
 use crate::report::{Status, config_text, export_name, export_text, instruction_files, last_answer, memory_text, permissions_text, status_text};
+use crate::terminal_setup::setup_terminal;
 
 /// Commands that need the engine between turns.
 const BETWEEN_TURNS: [&str; 4] = ["compact", "init", "resume", "clear"];
@@ -44,6 +47,7 @@ impl Session {
             "copy" => self.copy_command(None),
             "export" => self.export_command(None, &command.arg),
             "tui" => self.tui_command(&command.arg),
+            "terminal-setup" => self.say(&setup_terminal(&Env::real(), enhanced_keys())),
             "quit" => self.quit(),
             _ => self.engine_command(link, &command),
         }

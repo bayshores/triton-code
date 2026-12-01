@@ -39,7 +39,7 @@ pub struct MenuItem {
 /// A command as listed: its name, what may follow it, and what it does.
 type Entry = (&'static str, &'static str, &'static str);
 
-const ENTRIES: [Entry; 26] = [
+const ENTRIES: [Entry; 27] = [
     ("help", "", "Show the commands and the keys"),
     ("model", "[name]", "Show or switch the model"),
     ("effort", "[level]", "Show or set how long the model thinks: low | high | default"),
@@ -63,6 +63,7 @@ const ENTRIES: [Entry; 26] = [
     ("init", "", "Ask the agent to write an AGENTS.md for this project"),
     ("copy", "", "Copy the last answer to the clipboard"),
     ("export", "[file]", "Save the conversation as a text file"),
+    ("terminal-setup", "", "Make Shift+Return start a new line in this terminal"),
     ("tui", "[view]", "Switch the view: fullscreen | default (terminal scrollback)"),
     ("clear", "", "Start a fresh conversation"),
     ("quit", "", "Exit"),
@@ -73,7 +74,9 @@ It is read at the start of every session, so keep it short: what the project is,
 test and run it, how the code is laid out, and the conventions that cannot be seen from the code itself. \
 Do not list every file and leave out general advice.";
 
-const KEYS: [&str; 7] = [
+const KEYS: [&str; 9] = [
+    "shift+enter      new line; also \\ then enter, option+enter or ctrl+j (/terminal-setup)",
+    "ctrl+v           attach the picture on the clipboard; a pasted image path is attached too",
     "!<command>       run a shell command here; the agent sees the output",
     "@<file>          name a file; Tab picks from the list",
     "↓ then enter     open a helper's or teammate's chat; esc goes back",
@@ -106,6 +109,12 @@ pub fn help_line(head: &str, about: &str) -> String {
 /// True when the line is one of the commands above.
 pub fn is_command(line: &str) -> bool {
     parse_command(line).is_some_and(|command| ENTRIES.iter().any(|(name, ..)| *name == command.name))
+}
+
+/// True when a typed line is meant as a slash command: it starts with `/` and its
+/// first word is a name, not a path such as `/Users/x/shot.png`.
+pub fn is_slash_line(line: &str) -> bool {
+    parse_command(line).is_some_and(|command| !command.name.contains(['/', '.']))
 }
 
 /// One line per command, then the keys.

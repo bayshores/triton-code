@@ -19,7 +19,7 @@ pub fn ctx(now: u64) -> Ctx<'static> {
 }
 
 pub struct Rig {
-    home: std::path::PathBuf,
+    pub home: std::path::PathBuf,
     pub tui: Tui,
     pub session: Session,
     pub link: FakeLink,
@@ -42,7 +42,7 @@ pub fn rig_view(name: &str, view: View) -> Rig {
     session.open(&mut link, "0.1.0", None, false);
     session.incoming(&mut link, Incoming::Answer { id: 2, outcome: Ok(json!({ "thread": { "id": "t1" } })) });
     session.log.collapse = if view == View::Fullscreen { Collapse::All } else { Collapse::Looks };
-    Rig { tui: Tui::new(&home, &cwd, view), home, session, link, now: 10_000 }
+    Rig { tui: Tui::new(&home, &cwd, view, false), home, session, link, now: 10_000 }
 }
 
 impl Rig {
@@ -55,7 +55,7 @@ impl Rig {
     }
 
     pub fn paste(&mut self, text: &str) {
-        self.tui.paste(text, &self.session, self.now);
+        self.tui.paste(text, &mut self.session, self.now);
     }
 
     pub fn kind(&mut self, text: &str) {
@@ -286,7 +286,7 @@ fn sent_lines_are_saved_and_are_there_for_the_up_arrow_in_the_next_session() {
     rig.kind("remember me");
     rig.press(Press::Return);
     let cwd = rig.link.requests[1].1["cwd"].as_str().expect("a folder").to_string();
-    let mut next = Tui::new(&rig.home, &cwd, View::Scrollback);
+    let mut next = Tui::new(&rig.home, &cwd, View::Scrollback, false);
     let mut session = rig.session;
     next.key(Key::plain(Press::Up), &mut session, &mut rig.link, 0);
     assert_eq!(next.editor.text(), "remember me");
@@ -523,4 +523,15 @@ fn a_paste_on_the_typed_row_goes_into_the_answer() {
     rig.press(Press::Return);
     assert_eq!(rig.answers()[0]["typed"], "from the\nclipboard");
     assert_eq!(rig.tui.editor.text(), "");
+}
+
+#[test]
+fn a_dragged_image_file_is_attached_as_a_tag_and_other_text_is_pasted_as_it_is() {
+    let mut rig = rig("tui-image");
+    let file = temp_dir("tui-image-file").join("shot.png");
+    std::fs::write(&file, b"x").expect("a file");
+    rig.paste(&format!("{} ", file.to_string_lossy()));
+    assert_eq!(rig.tui.editor.text(), "[Image #1]");
+    rig.paste(" /tmp/notes.txt");
+    assert_eq!(rig.tui.editor.text(), "[Image #1] /tmp/notes.txt");
 }

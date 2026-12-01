@@ -4,8 +4,11 @@ use std::io::{IsTerminal, Write};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event as TermEvent};
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+use crossterm::event::{
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event as TermEvent, KeyboardEnhancementFlags,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement};
 use triton_code::args::{Flags, Mode, parse_args, usage_text};
 use triton_code::browser::open_address;
 use triton_code::clipboard::copy_text;
@@ -15,7 +18,7 @@ use triton_code::config::{Config, KEY_NAME, load_config};
 use triton_code::engine::{Engine, log_out};
 use triton_code::env::Env;
 use triton_code::fault::Fault;
-use triton_code::keys::{editor_key, mouse_event};
+use triton_code::keys::{editor_key, mouse_event, set_enhanced_keys};
 use triton_code::look::NOTICE;
 use triton_code::models::fetch_models;
 use triton_code::oneshot::{OneShot, Step};
@@ -236,6 +239,8 @@ fn plain(place: &Place, flags: &Flags) -> Result<i32, Fault> {
 struct RawTerminal {
     /// Windows only: the console is reporting the mouse.
     mouse: bool,
+    /// The terminal was asked to tell Shift+Return from Return, and must be told to stop.
+    keyboard: bool,
 }
 
 impl RawTerminal {
@@ -244,7 +249,11 @@ impl RawTerminal {
         enable_raw_mode().map_err(failed)?;
         // An old Windows console has no whole-paste mode; a paste then arrives as typed keys.
         let _ = crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
-        Ok(RawTerminal { mouse: false })
+        // Terminals that know the enhanced key codes then report Shift+Return as itself.
+        let keyboard = supports_keyboard_enhancement().unwrap_or(false)
+            && crossterm::execute!(std::io::stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)).is_ok();
+        set_enhanced_keys(keyboard);
+        Ok(RawTerminal { mouse: false, keyboard })
     }
 
     /// Write a frame, and say whether the mouse is wanted after it.
@@ -279,6 +288,9 @@ impl Drop for RawTerminal {
         self.mouse(false);
         // Mouse reports are turned off here as well, so a crash does not leave them on.
         print!("\u{1b}[?1006l\u{1b}[?1002l\u{1b}[?1000l");
+        if self.keyboard {
+            let _ = crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
+        }
         let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
         let _ = disable_raw_mode();
     }
@@ -308,7 +320,7 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
     read_terminal(sender.clone());
     let mut out = std::io::stdout();
     let mut session = place.session(true);
-    let (mut tui, mut ticked) = (Tui::new(&place.config.home, place.cwd, place.view()), Instant::now());
+    let (mut tui, mut ticked) = (Tui::new(&place.config.home, place.cwd, place.view(), raw.keyboard), Instant::now());
     session.set_collapse(tui.collapse());
     session.open(&mut engine, env!("CARGO_PKG_VERSION"), flags.resume.as_deref(), flags.continue_last);
     loop {

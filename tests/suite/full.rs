@@ -7,7 +7,7 @@ use triton_code::pointer::Mouse;
 use triton_code::session::Effect;
 use triton_code::theme::strip_ansi;
 use triton_code::transcript::{Collapse, Item};
-use triton_code::tui::View;
+use triton_code::tui::{Tui, View};
 
 use crate::tui::{Rig, ctx, rig_view};
 
@@ -38,6 +38,16 @@ impl Rig {
     pub(crate) fn row_of(&mut self, text: &str) -> usize {
         self.screen().1.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("no row with {text}"))
     }
+}
+
+#[test]
+fn the_own_screen_asks_again_for_the_enhanced_key_codes() {
+    let mut rig = rig_view("full-keys", View::Fullscreen);
+    rig.tui = Tui::new(&rig.home, "/work", View::Fullscreen, true);
+    let written = rig.screen().0;
+    assert!(written.starts_with("\u{1b}[?1049h\u{1b}[>1u\u{1b}[?1000h"), "{written:?}");
+    let closing = rig.tui.close(&rig.session, &ctx(rig.now));
+    assert!(closing.ends_with("\u{1b}[<u\u{1b}[?1049l"), "{closing:?}");
 }
 
 #[test]

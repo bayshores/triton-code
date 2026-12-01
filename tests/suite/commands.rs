@@ -1,7 +1,7 @@
 //! Slash commands.
 
 use triton_code::args::Mode;
-use triton_code::commands::{Command, command_list, help_line, help_text, is_builtin, is_command, mode_from_name, parse_command, prompt_for};
+use triton_code::commands::{Command, command_list, help_line, help_text, is_builtin, is_command, is_slash_line, mode_from_name, parse_command, prompt_for};
 
 #[test]
 fn a_slash_line_is_a_name_in_small_letters_and_a_trimmed_argument() {
@@ -22,6 +22,13 @@ fn only_listed_commands_are_commands() {
     assert!(is_command("/mcp add docs node server.js") && is_command("/plugins"));
     assert!(!is_command("/usr/bin/env") && !is_command("status"));
     assert!(command_list().iter().any(|item| item.name == "/compact" && item.about.starts_with("Summarize")));
+}
+
+#[test]
+fn a_path_at_the_start_is_not_a_command() {
+    assert!(is_slash_line("/status") && is_slash_line("/export notes.txt") && is_slash_line("/plugin:skill go"));
+    assert!(!is_slash_line("/Users/x/shot.png what is this?") && !is_slash_line("/tmp/x") && !is_slash_line("/notes.md"));
+    assert!(!is_slash_line("hello /status"));
 }
 
 #[test]

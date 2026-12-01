@@ -7,6 +7,7 @@ use super::{GUARD_MS, Tui, within};
 use crate::approval::Card;
 use crate::ask::{Quiz, Row};
 use crate::editor::{Edit, Editor, Key, Press};
+use crate::images::image_paths;
 use crate::protocol::Link;
 use crate::session::Session;
 
@@ -222,14 +223,33 @@ impl Tui {
 
     /// Pasted text goes into the input as it is; during a dialog it goes into the answer being typed, or
     /// aside into the message box.
-    pub fn paste(&mut self, text: &str, session: &Session, now: u64) {
+    /// Image files, dragged in or pasted as paths, are attached as pictures; an empty paste (a
+    /// clipboard that holds only a picture) attaches that picture.
+    pub fn paste(&mut self, text: &str, session: &mut Session, now: u64) {
         self.sync(session, now);
         (self.menu, self.menu_off) = (0, false);
         if let Some(editor) = self.typed_line(session, now) {
             return editor.paste(text);
         }
-        self.editor.paste(text);
+        let images = image_paths(text);
+        if text.trim().is_empty() {
+            return self.paste_image(session, now);
+        }
+        if images.is_empty() {
+            self.editor.paste(text);
+        }
+        for path in images {
+            self.editor.paste(&session.attach_image(path));
+        }
         self.hold(now);
+    }
+
+    /// Ctrl+V: the picture on the clipboard is attached, or the session says there is none.
+    pub(super) fn paste_image(&mut self, session: &mut Session, now: u64) {
+        if let Some(tag) = session.paste_clipboard_image() {
+            self.editor.paste(&tag);
+            self.hold(now);
+        }
     }
 
     /// A click in an input: the cursor goes there.

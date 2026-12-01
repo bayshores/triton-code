@@ -86,6 +86,26 @@ fn a_message_starts_a_turn_and_lines_typed_meanwhile_wait_their_turn() {
 }
 
 #[test]
+fn a_line_that_starts_with_a_path_is_a_message() {
+    let (mut session, mut link) = open("session-path", Mode::Supervised);
+    session.line(&mut link, "/Users/x/shot.png what is this?");
+    assert_eq!(methods(&link)[2], "turn/start");
+    assert_eq!(link.requests[2].1["input"][0]["text"], "/Users/x/shot.png what is this?");
+}
+
+#[test]
+fn an_attached_picture_goes_with_the_message_that_tags_it() {
+    let (mut session, mut link) = open("session-image", Mode::Supervised);
+    assert_eq!(session.attach_image("/tmp/a.png".into()), "[Image #1]");
+    assert_eq!(session.attach_image("/tmp/b.png".into()), "[Image #2]");
+    session.line(&mut link, "compare [Image #2] with [Image #9]");
+    let input = &link.requests[2].1["input"];
+    assert_eq!(input[0]["text"], "compare [Image #2] with [Image #9]");
+    assert_eq!(input[1], json!({ "type": "localImage", "path": "/tmp/b.png" }));
+    assert_eq!(input.as_array().map(Vec::len), Some(2));
+}
+
+#[test]
 fn a_line_typed_before_the_conversation_is_open_is_sent_once_it_is() {
     let (mut session, mut link) = (Session::new(setup("session-early", Mode::Auto, true)), FakeLink::default());
     session.open(&mut link, "0.1.0", None, false);

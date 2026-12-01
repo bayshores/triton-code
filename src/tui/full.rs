@@ -16,6 +16,20 @@ use crate::view::{Hit, Scroll, full_frame, hit_test, with_selection};
 /// A screen of the program's own; leaving it brings back what the terminal showed before.
 const ALT_ON: &str = "\u{1b}[?1049h";
 const ALT_OFF: &str = "\u{1b}[?1049l";
+/// The enhanced key codes (Shift+Return told apart from Return). The program's own
+/// screen keeps its own setting, so they are asked for again on it.
+const KEYS_ON: &str = "\u{1b}[>1u";
+const KEYS_OFF: &str = "\u{1b}[<u";
+
+/// Go to the program's own screen, keeping the enhanced key codes when they are on.
+fn alt_on(keys: bool) -> String {
+    if keys { format!("{ALT_ON}{KEYS_ON}") } else { ALT_ON.to_string() }
+}
+
+/// Leave the program's own screen.
+fn alt_off(keys: bool) -> String {
+    if keys { format!("{KEYS_OFF}{ALT_OFF}") } else { ALT_OFF.to_string() }
+}
 /// Click, drag and wheel reports, in the form that has no column limit.
 const MOUSE_ON: &str = "\u{1b}[?1000h\u{1b}[?1002h\u{1b}[?1006h";
 const MOUSE_OFF: &str = "\u{1b}[?1006l\u{1b}[?1002l\u{1b}[?1000l";
@@ -41,7 +55,7 @@ impl Tui {
     /// Start drawing the current way.
     pub(super) fn enter(&mut self) {
         if self.view == View::Fullscreen {
-            self.pending.push_str(&format!("{ALT_ON}{MOUSE_ON}"));
+            self.pending.push_str(&format!("{}{MOUSE_ON}", alt_on(self.keys)));
             self.painter.reset();
         } else {
             self.screen = Screen::default();
@@ -51,7 +65,7 @@ impl Tui {
 
     /// Stop drawing the current way and give the terminal back as it was.
     fn leave(&mut self) {
-        let codes = if self.view == View::Fullscreen { format!("{MOUSE_OFF}{SHOW_CURSOR}{ALT_OFF}") } else { self.screen.close() };
+        let codes = if self.view == View::Fullscreen { format!("{MOUSE_OFF}{SHOW_CURSOR}{}", alt_off(self.keys)) } else { self.screen.close() };
         self.pending.push_str(&codes);
         (self.frame, self.drawn) = (None, None);
     }
@@ -75,7 +89,7 @@ impl Tui {
         if take {
             self.painter.reset();
         }
-        let codes = if take { format!("{ALT_ON}{MOUSE_ON}") } else { format!("{MOUSE_OFF}{SHOW_CURSOR}{ALT_OFF}") };
+        let codes = if take { format!("{}{MOUSE_ON}", alt_on(self.keys)) } else { format!("{MOUSE_OFF}{SHOW_CURSOR}{}", alt_off(self.keys)) };
         self.pending.push_str(&codes);
     }
 
@@ -182,7 +196,7 @@ impl Tui {
     /// It shows the chat that is open.
     fn open_pager(&mut self, session: &Session) {
         if !self.owns_screen() {
-            self.pending.push_str(ALT_ON);
+            self.pending.push_str(&alt_on(self.keys));
         }
         self.painter.reset();
         self.pointer.clear();
@@ -200,7 +214,7 @@ impl Tui {
         self.cache.clear();
         self.painter.reset();
         if !self.owns_screen() {
-            self.pending.push_str(&format!("{SHOW_CURSOR}{ALT_OFF}"));
+            self.pending.push_str(&format!("{SHOW_CURSOR}{}", alt_off(self.keys)));
         }
     }
 
@@ -210,7 +224,7 @@ impl Tui {
         self.close_pager();
         if self.view == View::Fullscreen {
             let rows = text.replace('\n', "\r\n");
-            return self.pending.push_str(&format!("{MOUSE_OFF}{ALT_OFF}{rows}{ALT_ON}{MOUSE_ON}"));
+            return self.pending.push_str(&format!("{MOUSE_OFF}{}{rows}{}{MOUSE_ON}", alt_off(self.keys), alt_on(self.keys)));
         }
         // In scrollback an open agent's chat has the screen: step off it to print, and back.
         let away = self.chats.shown.is_some();

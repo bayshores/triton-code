@@ -15,14 +15,17 @@ mod slash;
 mod team;
 
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
 use crate::args::Mode;
 use crate::ask;
+use crate::commands::is_slash_line;
 use crate::config::{Config, Settings, write_settings};
 use crate::custom::Customs;
 use crate::feed::FeedState;
+use crate::images::{clipboard_image, image_tag, tagged_numbers};
 use crate::levels;
 use crate::modes::next_mode;
 use crate::protocol::{Link, thread_start, turn_start};
@@ -161,6 +164,8 @@ pub struct Session {
     pub(crate) agents: agents::Agents,
     pub(crate) team: team::Team,
     pub(crate) engine: Option<String>,
+    /// The attached pictures; `[Image #n]` stands for the n-th.
+    pub(crate) images: Vec<PathBuf>,
 }
 
 /// The command in a shell line ("" for a bare "!"), or `None` when the line is not one.
@@ -171,12 +176,11 @@ pub fn shell_command(line: &str) -> Option<&str> {
 impl Session {
     /// A session that has not talked to the engine yet.
     pub fn new(setup: Setup) -> Session {
-        let (mode, model) = (setup.config.mode, setup.config.model.clone());
         Session {
             log: first_log(&setup),
             feed: FeedState::default(),
-            mode,
-            model,
+            mode: setup.config.mode,
+            model: setup.config.model.clone(),
             effort: setup.config.effort.clone(),
             busy: false,
             shell: false,
@@ -197,6 +201,7 @@ impl Session {
             logging_out: false,
             customs: Customs::default(),
             help: helpers::Helping::default(),
+            images: Vec::new(),
             agents: agents::Agents::default(),
             team: team::Team::default(),
             engine: None,
@@ -260,7 +265,7 @@ impl Session {
             Some(_) if self.must_wait() => self.waiting.push_back(line.to_string()),
             Some(command) => self.shell_line(link, text, command),
             None if self.holds(text) => self.waiting.push_back(line.to_string()),
-            None if text.starts_with('/') && !self.sends(text) => self.slash(link, text),
+            None if is_slash_line(text) && !self.sends(text) => self.slash(link, text),
             None if self.must_wait() => self.waiting.push_back(line.to_string()),
             None => self.message(link, text),
         }
@@ -305,6 +310,7 @@ impl Session {
         let effort = levels::sent(&self.model, self.effort.as_deref());
         let mut params = turn_start(&thread, text, self.mode, &self.model, effort);
         self.attach_skill(&mut params, text);
+        self.attach_images(&mut params, text);
         self.plan_fresh = false;
         self.sent.insert(link.request("turn/start", params), Sent::Other("The message"));
         self.busy = true;
@@ -317,6 +323,34 @@ impl Session {
             let input = json!({ "type": "skill", "name": skill.name, "path": skill.path });
             params["input"].as_array_mut().into_iter().for_each(|items| items.push(input.clone()));
         }
+    }
+
+    /// Each `[Image #n]` in the message sends that picture along with it.
+    fn attach_images(&self, params: &mut Value, text: &str) {
+        let mut numbers = tagged_numbers(text);
+        numbers.dedup();
+        for path in numbers.iter().filter_map(|number| number.checked_sub(1).and_then(|at| self.images.get(at))) {
+            let input = json!({ "type": "localImage", "path": path.to_string_lossy() });
+            params["input"].as_array_mut().into_iter().for_each(|items| items.push(input.clone()));
+        }
+    }
+
+    /// Attach a picture file; gives the tag that stands for it in the input.
+    pub fn attach_image(&mut self, path: PathBuf) -> String {
+        self.images.push(path);
+        image_tag(self.images.len())
+    }
+
+    /// Attach the picture on the clipboard, saved in Triton Code's folder; says so when there is none.
+    pub fn paste_clipboard_image(&mut self) -> Option<String> {
+        let folder = self.setup.config.home.join("images");
+        let file = folder.join(format!("paste-{}-{}.png", self.log.now, self.images.len() + 1));
+        if std::fs::create_dir_all(&folder).is_ok() && clipboard_image(&file) {
+            return Some(self.attach_image(file));
+        }
+        let _ = std::fs::remove_file(&file);
+        self.say("No picture on the clipboard. Copy a picture or a screenshot first, then press Ctrl+V.");
+        None
     }
 
     /// Run the user's own command through the engine, so the model sees it and what it printed.

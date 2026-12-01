@@ -1,10 +1,25 @@
 //! Keys and the mouse as the terminal library reports them, turned into the interface's own.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use crate::dock::Spot;
 use crate::editor::{Key, Press};
 use crate::pointer::Mouse;
+
+/// True once the terminal was asked to report Shift+Return as itself.
+static ENHANCED: AtomicBool = AtomicBool::new(false);
+
+/// Note whether the terminal reports Shift+Return as itself.
+pub fn set_enhanced_keys(on: bool) {
+    ENHANCED.store(on, Ordering::Relaxed);
+}
+
+/// True when the terminal reports Shift+Return as itself.
+pub fn enhanced_keys() -> bool {
+    ENHANCED.load(Ordering::Relaxed)
+}
 
 /// The editor's key for a key event; `None` for a key being let go.
 pub fn editor_key(event: &KeyEvent) -> Option<Key> {

@@ -111,3 +111,14 @@ fn pasted_text_keeps_its_line_breaks_and_loses_control_characters() {
     editor.paste("one\r\ntwo\tx\u{1b}[0m");
     assert_eq!(editor.text(), "aone\ntwo  x[0m");
 }
+
+#[test]
+fn ctrl_v_asks_for_the_clipboard_picture_and_backspace_takes_a_whole_tag() {
+    let mut editor = typed("see ");
+    assert_eq!(editor.apply_key(Key::ctrl('v')), Edit::PasteImage);
+    editor.paste("[Image #1]");
+    press(&mut editor, Press::Backspace);
+    assert_eq!(editor.text(), "see ");
+    press(&mut editor, Press::Backspace);
+    assert_eq!(editor.text(), "see");
+}

@@ -142,7 +142,7 @@ const KEY_HELP: [(&str, &str); 15] = [
     ("!", "shell command"),
     ("shift+tab", "next mode"),
     ("esc", "stop the turn"),
-    ("\\ + enter", "new line"),
+    ("shift+enter", "new line"),
     ("↑ ↓", "history"),
     ("↓ enter", "open an agent"),
     ("esc esc", "clear the input"),
