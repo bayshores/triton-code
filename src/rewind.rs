@@ -18,6 +18,8 @@ pub struct Checkpoint {
     pub row: usize,
     /// The files of this turn were watched; false for a turn from before a resume.
     pub known: bool,
+    /// A tool showed the model a picture in this turn.
+    pub pictured: bool,
     /// Each file the turn changed, with its content before the change; `None` when it did not exist.
     saved: Vec<(PathBuf, Option<Vec<u8>>)>,
 }
@@ -45,7 +47,7 @@ pub struct Checkpoints {
 impl Checkpoints {
     /// A message started the turn `turn`; its files are watched from now on.
     pub fn open(&mut self, turn: &str, said: &str, row: usize) {
-        self.list.push(Checkpoint { turn: turn.to_string(), said: said.to_string(), row, known: true, saved: Vec::new() });
+        self.list.push(Checkpoint { turn: turn.to_string(), said: said.to_string(), row, known: true, pictured: false, saved: Vec::new() });
     }
 
     /// A message from before a resume: the conversation can go back to it, its files cannot.
@@ -59,6 +61,18 @@ impl Checkpoints {
     /// The position of the turn with this id.
     pub fn index_of(&self, turn: &str) -> Option<usize> {
         self.list.iter().position(|point| point.turn == turn)
+    }
+
+    /// A tool showed the model a picture in the turn `turn`.
+    pub fn pictured(&mut self, turn: &str) {
+        if let Some(point) = self.list.iter_mut().find(|point| point.turn == turn) {
+            point.pictured = true;
+        }
+    }
+
+    /// The first checkpoint whose turn showed the model a picture.
+    pub fn first_pictured(&self) -> Option<usize> {
+        self.list.iter().position(|point| point.pictured)
     }
 
     /// Forget the checkpoint at `index` and every later one.

@@ -49,6 +49,7 @@ mod outcome;
 mod outside;
 mod pager;
 mod paths;
+mod pictures;
 mod plain;
 mod plugins;
 mod pointer;

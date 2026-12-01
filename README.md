@@ -178,6 +178,15 @@ seconds. It reads a JSON object on its input: `model`, `mode`, `cwd`,
 fails or takes longer than 2 seconds, nothing is shown. `/statusline` shows the
 setting.
 
+## Pictures and models
+
+Some models of the gateway cannot read a picture that the agent opens with its
+picture tool; the request fails, and every later one too. When that happens,
+Triton Code asks whether to go on in a copy of the conversation that ends just
+before your message, which comes back to the input. The model is then listed
+under `"noToolPictures"` in `triton.json`, and its picture tool stays off.
+Pictures you attach yourself (`ctrl+v`, a dragged file) still go with your message.
+
 ## Going back
 
 `esc` twice on an empty input, or `/rewind`, lists your messages, newest first.

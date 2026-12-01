@@ -34,6 +34,8 @@ pub(crate) enum Rewinding {
     Message(Vec<usize>),
     /// What goes back, to just before the checkpoint at `index`.
     Restore { index: usize, ways: Vec<Restore> },
+    /// Whether to go on without the picture the model could not read, before the checkpoint at `index`.
+    Picture { index: usize },
 }
 
 /// The most messages the first dialog offers, newest first.
@@ -83,6 +85,9 @@ impl Session {
     /// The agent is about to change files, or did: keep what they held before.
     pub(super) fn watch_files(&mut self, method: &str, params: &Value) {
         let item = &params["item"];
+        if method == "item/completed" && item["type"] == "imageView" {
+            self.log.points.pictured(text(params, "turnId"));
+        }
         if item["type"] != "fileChange" {
             return;
         }
@@ -133,6 +138,7 @@ impl Session {
                     self.go_back(link, index, way);
                 }
             }
+            Rewinding::Picture { index } => self.without_picture(link, index),
         }
     }
 

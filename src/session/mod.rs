@@ -14,6 +14,7 @@ mod hooked;
 mod jobs;
 mod login;
 mod naming;
+mod pictures;
 mod review;
 mod rewinding;
 mod slash;
@@ -41,6 +42,7 @@ use crate::words::{Word, pick_word};
 
 pub use agents::Chat;
 pub use asks::Ask;
+pub use pictures::refuses_tool_pictures;
 
 /// Something the interface must do for the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +101,8 @@ pub(crate) enum Sent {
     Team(&'static str),
     /// The engine forgets the turns from the checkpoint at `index` on; with `code` the files go back too.
     Rewind { index: usize, code: bool },
+    /// A copy of the conversation without the picture the model could not read, to go on in before checkpoint `index`.
+    Unpictured { index: usize },
     /// The conversation is given this name.
     Named(String),
     /// A copy of the conversation `from` is made, to go on in.
@@ -252,12 +256,19 @@ impl Session {
         if !tools.is_empty() {
             params["dynamicTools"] = Value::Array(tools);
         }
+        if let Some(config) = self.picture_config() {
+            params["config"] = config;
+        }
         let asked = link.request("thread/start", params);
         self.sent.insert(asked, Sent::Open { resumed: false });
     }
 
     pub(crate) fn resume(&mut self, link: &mut dyn Link, id: &str) {
-        let asked = link.request("thread/resume", json!({ "threadId": id }));
+        let mut params = json!({ "threadId": id });
+        if let Some(config) = self.picture_config() {
+            params["config"] = config;
+        }
+        let asked = link.request("thread/resume", params);
         self.sent.insert(asked, Sent::Open { resumed: true });
     }
 
@@ -294,7 +305,7 @@ impl Session {
         self.busy
             || self.thread.is_none()
             || self.extending()
-            || self.sent.values().any(|sent| matches!(sent, Sent::Threads | Sent::Rewind { .. } | Sent::Fork { .. }))
+            || self.sent.values().any(|sent| matches!(sent, Sent::Threads | Sent::Rewind { .. } | Sent::Fork { .. } | Sent::Unpictured { .. }))
     }
 
     /// True while a step of `/mcp` or `/plugins` waits for the engine's answer, or a logout runs.

@@ -79,6 +79,7 @@ impl Session {
             }
             Sent::Skills => self.skills = skills_from(result),
             Sent::Rewind { index, code } => self.reverted(link, index, code),
+            Sent::Unpictured { index } => self.unpictured(link, index, result),
             Sent::Named(name) => self.name_taken(name),
             Sent::Fork { from } => self.forked(link, &from, result),
             Sent::Extend(_)
@@ -113,7 +114,7 @@ impl Session {
                 self.fail("Listing the conversations", reason);
                 self.release(link);
             }
-            Sent::Rewind { .. } => {
+            Sent::Rewind { .. } | Sent::Unpictured { .. } => {
                 self.fail("Going back", reason);
                 self.release(link);
             }
@@ -150,6 +151,9 @@ impl Session {
     fn replay(&mut self, turns: &Value) {
         for turn in turns.as_array().into_iter().flatten() {
             for item in turn["items"].as_array().into_iter().flatten() {
+                if item["type"] == "imageView" {
+                    self.log.points.pictured(text(turn, "id"));
+                }
                 if item["type"] != "userMessage" {
                     feed("item/completed", &serde_json::json!({ "item": item }), &mut self.log, &mut self.feed);
                     continue;
@@ -200,7 +204,7 @@ impl Session {
                 self.turn_opened(params);
             }
             "item/completed" if item["type"] == "plan" => (self.plan, self.plan_fresh) = (text(item, "text").to_string(), true),
-            "turn/completed" => self.turn_ended(link),
+            "turn/completed" => self.turn_done(link, params),
             "mcpServer/startupStatus/updated" if params["status"] == "failed" => self.server_failed(params),
             "mcpServer/oauthLogin/completed" => self.login_ended(link, params),
             "hook/completed" => self.hook_ended(params),
@@ -217,7 +221,7 @@ impl Session {
     }
 
     /// A turn is over: a fresh plan is put to the user, else the lines that waited are sent.
-    fn turn_ended(&mut self, link: &mut dyn Link) {
+    pub(super) fn turn_ended(&mut self, link: &mut dyn Link) {
         // A stopped shell command says so itself; a stopped turn would end without a word.
         if std::mem::take(&mut self.stopping) && !self.shell {
             self.note(&format!("{} Stopped", crate::look::WAVE));

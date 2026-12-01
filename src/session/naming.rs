@@ -51,7 +51,11 @@ impl Session {
     /// /fork: ask for a copy of the conversation to go on in.
     pub(super) fn fork_command(&mut self, link: &mut dyn Link) {
         let Some(thread) = self.thread.clone() else { return };
-        let asked = link.request("thread/fork", json!({ "threadId": thread, "excludeTurns": true }));
+        let mut params = json!({ "threadId": thread, "excludeTurns": true });
+        if let Some(config) = self.picture_config() {
+            params["config"] = config;
+        }
+        let asked = link.request("thread/fork", params);
         self.sent.insert(asked, Sent::Fork { from: thread });
     }
 
