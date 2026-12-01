@@ -39,6 +39,21 @@ impl Mode {
     }
 }
 
+/// How a one-shot run prints what happens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OutputFormat {
+    /// The conversation as text, as it happens.
+    #[default]
+    Text,
+    /// One JSON object at the end.
+    Json,
+    /// Each engine notice as one JSON line as it arrives, then the same object at the end.
+    StreamJson,
+}
+
+/// Every output format, with the word that names it.
+const FORMATS: [(OutputFormat, &str); 3] = [(OutputFormat::Text, "text"), (OutputFormat::Json, "json"), (OutputFormat::StreamJson, "stream-json")];
+
 /// What the command line asked for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Flags {
@@ -54,6 +69,8 @@ pub struct Flags {
     pub continue_last: bool,
     /// One-shot: run one turn with this text and exit.
     pub print: Option<String>,
+    /// How the one-shot run prints.
+    pub output_format: OutputFormat,
     /// Plain lines instead of the live interface.
     pub plain: bool,
     /// Show the help text.
@@ -88,6 +105,7 @@ fn set_value(flags: &mut Flags, token: &str, value: String) -> Result<(), Fault>
         "--resume" => flags.resume = Some(value),
         "-p" | "--print" => flags.print = Some(value),
         "--add-dir" => flags.add_dirs.push(value),
+        "--output-format" => flags.output_format = parse_format(&value)?,
         _ => return Err(Fault::Usage(format!("Unknown flag: {token}"))),
     }
     Ok(())
@@ -107,11 +125,20 @@ pub fn parse_args(argv: &[&str]) -> Result<Flags, Fault> {
         let value = tokens.next().ok_or_else(|| Fault::Usage(format!("{token} needs a value")))?;
         set_value(&mut flags, token, value.to_string())?;
     }
+    if flags.output_format != OutputFormat::Text && flags.print.is_none() {
+        return Err(Fault::Usage("--output-format works with -p only".to_string()));
+    }
     Ok(flags)
 }
 
 fn takes_value(token: &str) -> bool {
-    matches!(token, "-C" | "--cwd" | "--mode" | "--model" | "--resume" | "-p" | "--print" | "--add-dir")
+    matches!(token, "-C" | "--cwd" | "--mode" | "--model" | "--resume" | "-p" | "--print" | "--add-dir" | "--output-format")
+}
+
+fn parse_format(value: &str) -> Result<OutputFormat, Fault> {
+    let found = FORMATS.iter().find(|(_, word)| *word == value).map(|(format, _)| *format);
+    let words: Vec<&str> = FORMATS.iter().map(|(_, word)| *word).collect();
+    found.ok_or_else(|| Fault::Usage(format!("Unknown output format: {value} (use {})", words.join(", "))))
 }
 
 fn parse_mode(value: &str) -> Result<Mode, Fault> {
@@ -130,6 +157,10 @@ pub fn usage_text() -> String {
         "  --resume <id>       resume a session",
         "  -c, --continue      continue the most recent session",
         "  -p, --print <text>  one-shot: run one turn and exit",
+        "  --output-format <f> text | json | stream-json (with -p)",
+        "                      json: one object at the end (result, status, duration_ms,",
+        "                      tokens, thread_id, refused); stream-json: each engine",
+        "                      notice as a JSON line, then that object",
         "  --plain             plain lines instead of the live interface",
         "  -h, --help          show this help",
         "  -v, --version       show the version",

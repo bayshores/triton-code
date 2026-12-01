@@ -5,6 +5,7 @@
 //! dialog takes the place of everything.
 
 use crate::agent_bar::{Bar, Spread, bar_row};
+use crate::ansi::clip_styled;
 use crate::approval::Card;
 use crate::args::Mode;
 use crate::commands::{MenuItem, command_list};
@@ -15,7 +16,7 @@ use crate::outcome::format_tokens;
 use crate::paths::clip_start;
 use crate::rows::Ctx;
 use crate::team::summary;
-use crate::theme::Tone;
+use crate::theme::{Tone, strip_ansi};
 use crate::update::{Found, footer_text};
 use crate::width::{char_width, clip_width, text_width};
 
@@ -82,6 +83,10 @@ pub struct DockState<'a> {
     pub vim: &'a str,
     /// A search of the earlier inputs (Ctrl+R): what is searched for, and whether something matches.
     pub search: Option<(&'a str, bool)>,
+    /// The first line the user's status line command printed, colors kept; "" for none.
+    pub status_line: &'a str,
+    /// How many background commands run.
+    pub background: usize,
 }
 
 /// Where a character of the input is drawn.
@@ -273,20 +278,25 @@ fn below_rows(state: &DockState, room: usize, ctx: &Ctx) -> Vec<String> {
     let context = state.context.map(|percent| format!("{percent}% context")).unwrap_or_default();
     let effort = if state.effort.is_empty() { String::new() } else { format!("effort {}", state.effort) };
     let facts: Vec<&str> = [state.model, &effort, state.branch, &context].into_iter().filter(|fact| !fact.is_empty()).collect();
-    let status = status_row(&format!("  {}", facts.join(" · ")), state.update, room, ctx);
+    let status = status_row(&format!("  {}", facts.join(" · ")), state, room, ctx);
     vec![status, mode_row(state, room, ctx)]
 }
 
-/// The status row: the facts on the left and, when there is one, the update line on the right.
-fn status_row(facts: &str, update: Option<&Found>, room: usize, ctx: &Ctx) -> String {
+/// The status row: the facts, or the status line in their place, on the left and,
+/// when there is one, the update line on the right.
+fn status_row(facts: &str, state: &DockState, room: usize, ctx: &Ctx) -> String {
     // The screen leaves the last column empty, so the line ends one before it.
     let room = room - 1;
-    let Some((line, tone)) = update.and_then(footer_text).filter(|(line, _)| text_width(line) + 4 <= room) else {
-        return ctx.theme.paint(Tone::Grey, &clip_width(facts, room));
+    let right = state.update.and_then(footer_text).filter(|(line, _)| text_width(line) + 4 <= room);
+    let space = right.as_ref().map_or(room, |(line, _)| room - text_width(line) - 2);
+    let left = if state.status_line.is_empty() {
+        ctx.theme.paint(Tone::Grey, &clip_width(facts, space))
+    } else {
+        format!("  {}", clip_styled(state.status_line, space.saturating_sub(2)))
     };
-    let left = clip_width(facts, room - text_width(&line) - 2);
-    let gap = " ".repeat(room - text_width(&left) - text_width(&line));
-    format!("{}{gap}{}", ctx.theme.paint(Tone::Grey, &left), ctx.theme.paint(tone, &line))
+    let Some((line, tone)) = right else { return left };
+    let gap = " ".repeat(room.saturating_sub(text_width(&strip_ansi(&left)) + text_width(&line)));
+    format!("{left}{gap}{}", ctx.theme.paint(tone, &line))
 }
 
 /// The mode in its color and what the keys do now; a search, a notice or the shell hint takes its place.
@@ -323,9 +333,10 @@ fn key_words(state: &DockState) -> String {
         (false, 0) => "shift+tab switches · / commands · ? keys",
         (false, _) => "esc stops the team",
     };
-    let team = summary(working, idle);
-    let gap = if team.is_empty() { "" } else { " · " };
-    format!(" · {team}{gap}{keys}")
+    let background = if state.background > 0 { format!("{} in background (/bg)", state.background) } else { String::new() };
+    let counts: Vec<String> = [summary(working, idle), background].into_iter().filter(|count| !count.is_empty()).collect();
+    let gap = if counts.is_empty() { "" } else { " · " };
+    format!(" · {}{gap}{keys}", counts.join(" · "))
 }
 
 /// What the open list holds: matching commands or skills, or files for an "@" mention.

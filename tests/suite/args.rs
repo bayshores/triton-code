@@ -1,6 +1,6 @@
 //! Flag parsing and usage errors.
 
-use triton_code::args::{Mode, parse_args, usage_text};
+use triton_code::args::{Mode, OutputFormat, parse_args, usage_text};
 use triton_code::fault::Fault;
 
 #[test]
@@ -60,4 +60,14 @@ fn add_dir_can_be_given_more_than_once_and_the_help_names_it() {
     assert_eq!(flags.add_dirs, ["../docs", "/data"]);
     assert!(matches!(parse_args(&["--add-dir"]), Err(Fault::Usage(_))));
     assert!(usage_text().contains("--add-dir <dir>"));
+}
+
+#[test]
+fn the_output_format_of_a_one_shot_run_is_text_json_or_stream_json() {
+    assert_eq!(parse_args(&["-p", "hi"]).unwrap().output_format, OutputFormat::Text);
+    assert_eq!(parse_args(&["-p", "hi", "--output-format", "json"]).unwrap().output_format, OutputFormat::Json);
+    assert_eq!(parse_args(&["--output-format", "stream-json", "-p", "hi"]).unwrap().output_format, OutputFormat::StreamJson);
+    assert_eq!(parse_args(&["-p", "hi", "--output-format", "xml"]), Err(Fault::Usage("Unknown output format: xml (use text, json, stream-json)".to_string())));
+    assert_eq!(parse_args(&["--output-format", "json"]), Err(Fault::Usage("--output-format works with -p only".to_string())));
+    assert!(usage_text().contains("--output-format <f> text | json | stream-json (with -p)"));
 }

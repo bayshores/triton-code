@@ -45,6 +45,8 @@ pub const BASE: DockState = DockState {
     update: None,
     vim: "",
     search: None,
+    status_line: "",
+    background: 0,
 };
 
 fn chars(text: &str) -> Vec<char> {
@@ -142,7 +144,7 @@ fn a_long_list_shows_a_window_that_follows_the_chosen_row() {
     let line = chars("/");
     let top = dock(&typed(&line));
     assert_eq!(top.list.map(|list| (list.start, list.count)), Some((0, 6)));
-    assert_eq!(top.lines[7], "    28 more · ↑↓ to move, or keep typing");
+    assert_eq!(top.lines[7], "    31 more · ↑↓ to move, or keep typing");
     let down = dock(&DockState { menu: 21, ..typed(&line) });
     assert_eq!(down.list.map(|list| (list.start, list.count)), Some((16, 6)));
     assert!(down.lines[6].starts_with("  ▸ /config"));
@@ -299,4 +301,25 @@ fn an_update_is_told_at_the_right_of_the_status_row() {
     assert!(row.ends_with("updated to 0.7.0 · restart to use it"), "{row}");
     assert_eq!(triton_code::width::text_width(&row), 59);
     assert_eq!(dock(&DockState { update: Some(&Found::Newest), ..BASE }).lines[4], "  api-glm-5.3 · main · 4% context");
+}
+
+#[test]
+fn a_status_line_takes_the_place_of_the_facts_with_its_colors_and_is_clipped_to_the_width() {
+    let row = dock(&DockState { status_line: "\u{1b}[32mgreen\u{1b}[0m and more", ..BASE }).lines[4].clone();
+    assert_eq!(row, "  \u{1b}[32mgreen\u{1b}[0m and more");
+    let long = "x".repeat(80);
+    let clipped = dock(&DockState { status_line: &long, ..BASE }).lines[4].clone();
+    assert_eq!(triton_code::width::text_width(&triton_code::theme::strip_ansi(&clipped)), 59);
+    let installed = Found::Installed("0.7.0".to_string());
+    let both = triton_code::theme::strip_ansi(&dock(&DockState { status_line: &long, update: Some(&installed), ..BASE }).lines[4]);
+    assert!(both.starts_with("  xxx") && both.ends_with("  updated to 0.7.0 · restart to use it"), "{both}");
+    assert_eq!(triton_code::width::text_width(&both), 59);
+}
+
+#[test]
+fn the_mode_row_counts_the_background_commands_that_run() {
+    let row = dock(&DockState { background: 2, ..BASE }).lines.last().cloned().unwrap_or_default();
+    assert!(row.starts_with("  auto · 2 in background (/bg) · shift+tab switches"), "{row}");
+    let with_team = dock(&DockState { background: 1, team: (0, 1), ..BASE }).lines.last().cloned().unwrap_or_default();
+    assert!(with_team.starts_with("  auto · team: 1 idle · 1 in background (/bg) · shift+tab"), "{with_team}");
 }

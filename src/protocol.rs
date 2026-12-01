@@ -135,7 +135,8 @@ pub fn thread_start(cwd: &str, mode: Mode, instructions: &str) -> Value {
     })
 }
 
-fn sandbox_policy(mode: Mode) -> Value {
+/// The sandbox `mode` puts commands in, as a turn or a command of its own sends it.
+pub fn sandbox_policy(mode: Mode) -> Value {
     match engine_mode(mode).sandbox {
         Sandbox::ReadOnly => json!({ "type": "readOnly", "networkAccess": false }),
         Sandbox::Workspace => json!({

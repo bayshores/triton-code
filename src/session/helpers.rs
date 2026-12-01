@@ -77,6 +77,8 @@ pub(crate) struct Helping {
     /// The engine did not take the tool.
     pub(crate) refused: bool,
     count: u64,
+    /// The user's background commands (`/bg`); what they printed also goes along with the next message.
+    pub(super) jobs: super::jobs::Jobs,
 }
 
 /// How a helper's work ended.

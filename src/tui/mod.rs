@@ -19,6 +19,8 @@ use crate::dock::{Dock, DockState, build_dock, list_matches};
 use crate::editor::{Edit, Editor, Key, Press};
 use crate::files::{file_matches, fill_mention, list_files, mention_at};
 use crate::inputlog::{load_inputs, save_input};
+use crate::look::NAME;
+use crate::notify::{LONG_TURN_MS, notify_codes, notify_setting};
 use crate::pager::Pager;
 use crate::pointer::Pointer;
 use crate::printer::Printer;
@@ -69,6 +71,8 @@ impl View {
 pub struct Tui {
     /// What the look for a newer version found; told at the right of the row under the input.
     pub update: crate::update::Found,
+    /// The status line: when its command runs, and the line it printed.
+    pub status: crate::statusline::StatusLine,
     /// The text being typed.
     pub editor: Editor,
     keys: bool,
@@ -115,6 +119,8 @@ pub struct Tui {
     vim: Option<Vim>,
     /// The text to write in the person's own editor, after Ctrl+G.
     outside: Option<String>,
+    /// Whether the window has focus, once the terminal said.
+    focused: Option<bool>,
 }
 
 /// True when `at` is set and less than `span` milliseconds before `now`.
@@ -136,16 +142,40 @@ impl Tui {
 
     /// Follow the session: when a turn started, which agents there are, which dialog is open.
     fn sync(&mut self, session: &Session, now: u64) {
-        if !session.busy && self.busy_since.is_some() {
+        if let Some(since) = self.busy_since.filter(|_| !session.busy) {
             self.branch = git_branch(Path::new(&self.cwd));
+            if now.saturating_sub(since) >= LONG_TURN_MS {
+                self.alert(&format!("{NAME}: the agent is done ({}s)", now.saturating_sub(since) / 1_000));
+            }
         }
         self.busy_since = session.busy.then(|| self.busy_since.unwrap_or(now));
         self.sync_agents(session, now);
+        let before = self.dialog.as_ref().map(|dialog| dialog.serial);
         self.sync_dialog(session, now);
+        if self.dialog.as_ref().is_some_and(|dialog| Some(dialog.serial) != before) {
+            self.alert(&format!("{NAME}: a question waits for your answer"));
+        }
         if session.log.cuts != self.cuts {
             self.cuts = session.log.cuts;
             self.after_cut();
         }
+    }
+
+    /// The terminal said the window gained (`true`) or lost focus.
+    pub fn focus(&mut self, focused: bool) {
+        self.focused = Some(focused);
+    }
+
+    /// Tell the terminal `text` with the next frame, as the notify setting says; not while the window has focus.
+    fn alert(&mut self, text: &str) {
+        if self.focused != Some(true) {
+            self.pending.push_str(&notify_codes(notify_setting(&self.home), text));
+        }
+    }
+
+    /// The git branch of the working folder, "" when there is none.
+    pub fn branch(&self) -> &str {
+        &self.branch
     }
 
     /// One step of the animation.
@@ -325,7 +355,9 @@ impl Tui {
     pub fn dock(&mut self, session: &Session, ctx: &Ctx) -> Dock {
         self.sync(session, ctx.now);
         let (skills, files, queued, agents) = (skill_items(session), self.file_offers(), session.waiting_lines(), session.agents());
-        let mut state = DockState { skills: &skills, files: &files, bar: self.bar(&agents), ..self.state(session, ctx) };
+        let background = session.background_running();
+        let mut state =
+            DockState { skills: &skills, files: &files, bar: self.bar(&agents), background, status_line: &self.status.text, ..self.state(session, ctx) };
         match self.chats.shown.and_then(|id| session.chat(id)) {
             Some(chat) => state = self.in_chat(state, chat, ctx),
             None => state.queued = &queued,

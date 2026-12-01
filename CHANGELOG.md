@@ -14,6 +14,10 @@ shows them again.
 - `ctrl+r` searches what you sent before; `enter` puts the match in the input to change.
 - `ctrl+g` opens the message in your own text editor (`$VISUAL`, `$EDITOR` or `vi`); its text comes back to the input.
 - `/vim` turns vim keys for the input on or off, and the choice is kept for the next start.
+- `/bg <command>` runs a shell command in the background while you keep working; `/bg` lists them, `/bg show <n>` and `/bg stop <n>`. Their output goes along with your next message.
+- When a turn that ran 10 seconds or more ends, or a question waits, the terminal shows a notification and rings; `/notify on | bell | off`.
+- `"statusLine"` in `triton.json` runs a command of yours and shows its first line under the input; `/statusline` explains it.
+- `-p` with `--output-format json` prints one JSON object at the end; `stream-json` prints each engine notice as a JSON line too.
 
 ## 0.7.1
 

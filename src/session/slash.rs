@@ -48,8 +48,7 @@ impl Session {
             "copy" => self.copy_command(None),
             "export" => self.export_command(None, &command.arg),
             "tui" => self.tui_command(&command.arg),
-            // The live interface answers /vim itself; it never gets here.
-            "vim" => self.say("/vim works in the live interface only (not with --plain or piped input)"),
+            "notify" | "statusline" => self.toggle_command(&command.name, &command.arg),
             "terminal-setup" => self.say(&setup_terminal(&Env::real(), enhanced_keys())),
             "quit" => self.quit(),
             _ => self.engine_command(link, &command),
@@ -77,6 +76,9 @@ impl Session {
             "fork" => self.fork_command(link),
             "review" => self.review_command(link, &command.arg),
             "add-dir" => self.add_dir_command(&command.arg),
+            "bg" => self.bg_command(link, &command.arg),
+            // The live interface answers /vim itself; it never gets here.
+            "vim" => self.say("/vim works in the live interface only (not with --plain or piped input)"),
             name => self.unknown_command(name),
         }
     }

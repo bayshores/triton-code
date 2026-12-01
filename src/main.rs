@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
-    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event as TermEvent, KeyboardEnhancementFlags,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange, EnableMouseCapture, Event as TermEvent,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement};
-use triton_code::args::{Flags, Mode, parse_args, usage_text};
+use triton_code::args::{Flags, Mode, OutputFormat, parse_args, usage_text};
 use triton_code::browser::open_address;
 use triton_code::clipboard::copy_text;
 use triton_code::clock::{now_ms, utc_offset};
@@ -28,6 +28,7 @@ use triton_code::plain::Plain;
 use triton_code::protocol::Incoming;
 use triton_code::rows::Ctx;
 use triton_code::session::{Effect, Session, Setup};
+use triton_code::statusline::{StatusFacts, TIMEOUT as STATUS_TIMEOUT, run_status_line, status_command, status_input};
 use triton_code::theme::{Theme, color_support};
 use triton_code::transcript::Collapse;
 use triton_code::tui::{Tui, View};
@@ -65,7 +66,7 @@ fn run(argv: &[&str], env: &Env) -> Result<i32, Fault> {
     let place = Place { config: &config, env, cwd: &cwd, home, utc_offset: utc_offset(), theme, folders };
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && env.get("TERM") != Some("dumb");
     match &flags.print {
-        Some(prompt) => one_shot(&place, prompt, flags.mode.unwrap_or(Mode::Supervised)),
+        Some(prompt) => one_shot(&place, prompt, flags.mode.unwrap_or(Mode::Supervised), flags.output_format),
         None if terminal && !flags.plain => live(&place, &flags),
         None => plain(&place, &flags),
     }
@@ -174,6 +175,22 @@ impl Place<'_> {
         farewell
     }
 
+    /// Run the status line command on another thread when it is due; the line comes back as an event.
+    fn status_line(&self, tui: &mut Tui, session: &Session, sender: &mpsc::Sender<Event>) {
+        let context = session.feed.context.filter(|(_, window)| *window > 0).map(|(used, window)| used * 100 / window);
+        let (model, mode, branch, thread) = (&session.model, session.mode.word(), tui.branch(), session.thread_id());
+        let facts = StatusFacts { model, mode, cwd: self.cwd, context, tokens: session.feed.turn_tokens(), branch, thread, version: env!("CARGO_PKG_VERSION") };
+        let input = status_input(&facts);
+        if !tui.status.due(now_ms(), &input, session.busy) {
+            return;
+        }
+        let Some(command) = status_command(&self.config.home) else { return tui.status.finished(None) };
+        let (cwd, sender) = (self.cwd.to_string(), sender.clone());
+        std::thread::spawn(move || {
+            let _ = sender.send(Event::StatusLine(run_status_line(&command, &cwd, &input, STATUS_TIMEOUT)));
+        });
+    }
+
     /// The view the settings file asks for; full screen when it does not say.
     fn view(&self) -> View {
         View::from_setting(read_settings(&self.config.home).get("tui").and_then(|view| view.as_str()))
@@ -186,13 +203,14 @@ fn terminal_size() -> (usize, usize) {
     (usize::from(columns).clamp(20, 200), usize::from(rows).max(5))
 }
 
-fn one_shot(place: &Place, prompt: &str, mode: Mode) -> Result<i32, Fault> {
+fn one_shot(place: &Place, prompt: &str, mode: Mode, format: OutputFormat) -> Result<i32, Fault> {
+    let started = now_ms();
     let (sender, inbox) = mpsc::channel();
     let mut engine = place.engine(&sender)?;
     let mut out = std::io::stdout();
     let word = pick_word(&own_words(), f64::from(now_ms() as u32 % 1_000) / 1_000.0).done.clone();
     let config = &place.config;
-    let mut shot = OneShot::begin(&mut engine, place.cwd, prompt, mode, &config.model, config.effort.as_deref(), &word);
+    let mut shot = OneShot::begin(&mut engine, place.cwd, prompt, mode, &config.model, config.effort.as_deref(), &word).with_output(format, started);
     shot.add_folders(place.folders.clone());
     for event in inbox {
         let Event::Engine(incoming) = event else { continue };
@@ -220,6 +238,8 @@ enum Event {
     LoggedOut(String, Result<String, String>),
     /// The look for a newer version ended.
     Update(Found),
+    /// The status line command ended: the line it printed, or none.
+    StatusLine(Option<String>),
 }
 
 /// Hand one event to the plain session; true when the input ended.
@@ -234,7 +254,7 @@ fn plain_event(event: Event, plain: &mut Plain, session: &mut Session, engine: &
         Event::Models(models) => session.models_listed(models),
         Event::LoggedOut(name, outcome) => session.logged_out(engine, &name, outcome),
         Event::Update(found) => tell_update(session, &found),
-        Event::Terminal(_) => {}
+        Event::Terminal(_) | Event::StatusLine(_) => {}
     }
     false
 }
@@ -307,6 +327,8 @@ impl RawTerminal {
         enable_raw_mode().map_err(failed)?;
         // An old Windows console has no whole-paste mode; a paste then arrives as typed keys.
         let _ = crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
+        // The terminal says when the window gains or loses focus, so a notification waits for when it has none.
+        let _ = crossterm::execute!(std::io::stdout(), EnableFocusChange);
         // Terminals that know the enhanced key codes then report Shift+Return as itself.
         self.keyboard = supports_keyboard_enhancement().unwrap_or(false)
             && crossterm::execute!(std::io::stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)).is_ok();
@@ -326,7 +348,7 @@ impl RawTerminal {
         if self.keyboard {
             let _ = crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
         }
-        let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
+        let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste, DisableFocusChange);
         let _ = disable_raw_mode();
     }
 
@@ -422,8 +444,7 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
     let mut engine = place.engine(&sender)?;
     let mut raw = RawTerminal::enter()?;
     let gate = read_terminal(sender.clone());
-    let mut out = std::io::stdout();
-    let mut session = place.session(true);
+    let (mut out, mut session) = (std::io::stdout(), place.session(true));
     let (mut tui, mut ticked) = (Tui::new(&place.config.home, place.cwd, place.view(), raw.keyboard), Instant::now());
     session.set_collapse(tui.collapse());
     session.open(&mut engine, env!("CARGO_PKG_VERSION"), flags.resume.as_deref(), flags.continue_last);
@@ -434,6 +455,7 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
             session.log.now = now_ms();
             live_event(event, &mut tui, &mut session, &mut engine);
         }
+        place.status_line(&mut tui, &session, &sender);
         if ticked.elapsed() >= TICK {
             (_, ticked) = (tui.tick(), Instant::now());
         }
@@ -479,9 +501,12 @@ fn live_event(event: Event, tui: &mut Tui, session: &mut Session, engine: &mut E
         }
         Event::Terminal(TermEvent::Paste(text)) => tui.paste(&text, session, now_ms()),
         Event::Terminal(TermEvent::Resize(..)) => tui.resized(),
+        Event::Terminal(TermEvent::FocusGained) => tui.focus(true),
+        Event::Terminal(TermEvent::FocusLost) => tui.focus(false),
         Event::Models(models) => session.models_listed(models),
         Event::LoggedOut(name, outcome) => session.logged_out(engine, &name, outcome),
         Event::Update(found) => tui.update = found,
-        Event::Terminal(_) | Event::Line(_) | Event::InputEnd => {}
+        Event::StatusLine(line) => tui.status.finished(line),
+        Event::Line(_) | Event::InputEnd => {}
     }
 }

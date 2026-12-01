@@ -39,7 +39,7 @@ pub struct MenuItem {
 /// A command as listed: its name, what may follow it, and what it does.
 type Entry = (&'static str, &'static str, &'static str);
 
-const ENTRIES: [Entry; 34] = [
+const ENTRIES: [Entry; 37] = [
     ("help", "", "Show the commands and the keys"),
     ("model", "[name]", "Show or switch the model"),
     ("effort", "[level]", "Show or set how long the model thinks: low | high | default"),
@@ -72,6 +72,9 @@ const ENTRIES: [Entry; 34] = [
     ("terminal-setup", "", "Make Shift+Return start a new line in this terminal"),
     ("tui", "[view]", "Switch the view: fullscreen | default (terminal scrollback)"),
     ("vim", "", "Switch vim keys for the input on or off"),
+    ("bg", "[command]", "Run a shell command in the background; /bg lists them, /bg show|stop <n>"),
+    ("notify", "[on|bell|off]", "Show or set how the terminal is told that a long turn ended or a question waits"),
+    ("statusline", "", "Show the status line command and how to set it"),
     ("clear", "", "Start a fresh conversation"),
     ("quit", "", "Exit"),
 ];

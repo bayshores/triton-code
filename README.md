@@ -76,6 +76,8 @@ Other ways to start:
 |---|---|
 | `triton-code -C <dir>` | work in `<dir>` |
 | `triton-code -p "say hi"` | one turn, print the answer, exit |
+| `triton-code -p "say hi" --output-format json` | the same, printed as one JSON object at the end: `result` (the last answer), `status`, `duration_ms`, `tokens`, `thread_id`, `refused` (actions that needed approval) |
+| `triton-code -p "say hi" --output-format stream-json` | each engine notice as one JSON line as it arrives, then that same object |
 | `triton-code --continue` | continue the most recent conversation in this folder |
 | `triton-code --resume <id>` | continue a conversation by its id |
 | `triton-code --mode <mode>` | start in a mode (see below) |
@@ -132,6 +134,49 @@ input then shows `INSERT` or `NORMAL`.
   `o` `O` start typing, `u` takes back the last change, and `enter` sends.
 - In normal mode `esc` does what it always does: it stops a turn, and twice
   clears the input or goes back to an earlier message.
+
+## Background commands
+
+`/bg <command>` runs a shell command in the background, for example a dev
+server or a long test run, and the input stays free. It runs in the working
+folder, under the same sandbox as the agent's commands in the current mode.
+The row under the input says how many run.
+
+| Command | What it does |
+|---|---|
+| `/bg <command>` | start one |
+| `/bg` | list them: number, command, running or exit code, last line of output |
+| `/bg show <n>` | print its output (the last 200 lines) |
+| `/bg stop <n>` | end it |
+
+When one ends, a line says so with its exit code. The next message you send
+carries the output of the commands that ended since your last message (the
+last 50 lines of each), so the agent can use it. They all end when Triton Code
+exits.
+
+## Notifications
+
+When a turn that ran 10 seconds or more ends, or a question waits for your
+answer, Triton Code tells the terminal: a desktop notification (in terminals
+that show one, such as iTerm2, WezTerm, Ghostty and kitty) and the bell. When the
+terminal reports that its window has focus, nothing is sent. `/notify on`,
+`/notify bell` (the bell only) or `/notify off` changes it; the choice is kept
+as `"notify"` in `triton.json`.
+
+## Status line
+
+Set `"statusLine"` in `triton.json` to a shell command, and the first line it
+prints is shown in the row under the input, colors kept:
+
+```json
+{ "statusLine": "echo \"$(git rev-parse --short HEAD 2>/dev/null)\"" }
+```
+
+It runs in the working folder after each turn, and at most once every few
+seconds. It reads a JSON object on its input: `model`, `mode`, `cwd`,
+`context_percent`, `turn_tokens`, `git_branch`, `thread_id`, `version`. When it
+fails or takes longer than 2 seconds, nothing is shown. `/statusline` shows the
+setting.
 
 ## Going back
 
@@ -363,7 +408,7 @@ a folder or a Git repository that lists plugins.
 | `TRITON_CODE_DISABLE_AUTOUPDATE` | `1` turns the background install off | not set |
 
 Triton Code keeps its files in `~/.triton-code`: `triton.json` (the saved mode,
-model, effort and view; `/config` explains each value), the inputs you typed, and
+model, effort, view, notifications and status line; `/config` explains each value), the inputs you typed, and
 `codex/`, the engine's own folder with the saved conversations, the MCP
 servers, their logins, the plugins and the trusted hooks. It does not read or
 change `~/.codex`.
