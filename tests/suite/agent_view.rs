@@ -222,7 +222,10 @@ fn the_question_about_a_plan_comes_with_the_main_chat() {
     rig.session.mode = Mode::Plan;
     rig.start_turn();
     rig.open_first();
-    rig.notice("item/completed", json!({ "threadId": "t1", "item": { "type": "plan", "id": "p1", "text": "1. Read." } }));
+    rig.notice(
+        "item/completed",
+        json!({ "threadId": "t1", "item": { "type": "plan", "id": "p1", "text": "Read the tests, fix the parser, then run all of the tests again." } }),
+    );
     rig.notice("turn/completed", json!({ "threadId": "t1", "turn": { "id": "u1", "status": "completed" } }));
     let text = rig.text();
     assert!(rig.session.asking().is_some() && text.contains("▌ go"), "the main chat: {text}");

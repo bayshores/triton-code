@@ -51,6 +51,7 @@ mod pager;
 mod paths;
 mod pictures;
 mod plain;
+mod planning;
 mod plugins;
 mod pointer;
 mod printer;

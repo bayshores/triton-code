@@ -15,6 +15,7 @@ mod jobs;
 mod login;
 mod naming;
 mod pictures;
+mod planning;
 mod review;
 mod rewinding;
 mod slash;
@@ -44,6 +45,7 @@ use crate::words::{Word, pick_word};
 pub use agents::Chat;
 pub use asks::Ask;
 pub use pictures::refuses_tool_pictures;
+pub use planning::is_placeholder;
 
 /// Something the interface must do for the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,7 +140,8 @@ pub struct Setup {
 }
 
 /// What Triton tells the model about where it runs, added to the engine's own instructions.
-pub const INSTRUCTIONS: &str = "You are running inside Triton Code, a terminal coding agent for UC San Diego's TritonAI gateway.";
+pub const INSTRUCTIONS: &str = "You are running inside Triton Code, a terminal coding agent for UC San Diego's TritonAI gateway. \
+In plan mode, write the proposed plan block only when the plan is complete: it ends your turn and is put to the user to approve.";
 
 /// The conversation before anything is in it.
 fn first_log(setup: &Setup) -> Transcript {
@@ -177,8 +180,7 @@ pub struct Session {
     pub(crate) asks: VecDeque<Ask>,
     pub(crate) sent: HashMap<u64, Sent>,
     pub(crate) threads: naming::Threads,
-    pub(crate) plan: String,
-    pub(crate) plan_fresh: bool,
+    pub(crate) plan: planning::Plan,
     pub(crate) stopping: bool,
     pub(crate) failed_servers: Vec<String>,
     pub(crate) logging_out: bool,
@@ -217,8 +219,7 @@ impl Session {
             asks: VecDeque::new(),
             sent: HashMap::new(),
             threads: naming::Threads::default(),
-            plan: String::new(),
-            plan_fresh: false,
+            plan: planning::Plan::default(),
             stopping: false,
             failed_servers: Vec::new(),
             logging_out: false,
@@ -335,6 +336,7 @@ impl Session {
     pub(crate) fn send(&mut self, link: &mut dyn Link, shown: &str, text: &str) {
         self.heard();
         self.log.user(shown);
+        self.plan.nudged = false;
         self.mark_message();
         self.hand_over_aside(link);
         let text = self.with_job_reports(text);
@@ -352,7 +354,7 @@ impl Session {
         self.attach_skill(&mut params, text);
         self.attach_images(&mut params, text);
         self.with_folders(&mut params);
-        self.plan_fresh = false;
+        self.plan.fresh = false;
         self.sent.insert(link.request("turn/start", params), Sent::Other("The message"));
         self.busy = true;
     }

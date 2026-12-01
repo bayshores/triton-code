@@ -163,8 +163,8 @@ impl Session {
 
     /// /plan: the plan the agent handed over; before there is one, switch to plan mode.
     fn plan_command(&mut self) {
-        if !self.plan.is_empty() {
-            let plan = self.plan.clone();
+        if !self.plan.text.is_empty() {
+            let plan = self.plan.text.clone();
             return self.log.plan(&plan);
         }
         if self.mode == Mode::Plan {
@@ -275,7 +275,7 @@ impl Session {
         self.log.clear();
         self.thread = None;
         (self.threads.name, self.threads.told) = (None, false);
-        self.plan.clear();
+        self.plan = super::planning::Plan::default();
         self.feed.tokens = 0;
         self.feed.context = None;
     }

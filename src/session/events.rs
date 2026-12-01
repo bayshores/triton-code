@@ -203,7 +203,7 @@ impl Session {
                 self.busy = true;
                 self.turn_opened(params);
             }
-            "item/completed" if item["type"] == "plan" => (self.plan, self.plan_fresh) = (text(item, "text").to_string(), true),
+            "item/completed" if item["type"] == "plan" => (self.plan.text, self.plan.fresh) = (text(item, "text").to_string(), true),
             "turn/completed" => self.turn_done(link, params),
             "mcpServer/startupStatus/updated" if params["status"] == "failed" => self.server_failed(params),
             "mcpServer/oauthLogin/completed" => self.login_ended(link, params),
@@ -238,8 +238,8 @@ impl Session {
                 self.say(&hints.join("\n"));
             }
         }
-        if std::mem::take(&mut self.plan_fresh) && self.mode == Mode::Plan && !self.feed.failed {
-            return self.ask_plan();
+        if std::mem::take(&mut self.plan.fresh) && self.mode == Mode::Plan && !self.feed.failed {
+            return self.plan_arrived(link);
         }
         self.release(link);
     }

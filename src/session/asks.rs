@@ -139,7 +139,7 @@ impl Session {
 
     /// A plan arrived in plan mode: ask whether to carry it out.
     pub(crate) fn ask_plan(&mut self) {
-        self.asks.push_back(Ask::new(plan_card(&self.plan), Wanted::Plan));
+        self.asks.push_back(Ask::new(plan_card(&self.plan.text), Wanted::Plan));
     }
 
     /// Which answer a typed line picks: its number, or yes; anything else refuses. For a field that is typed, the line is the answer.
