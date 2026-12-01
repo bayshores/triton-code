@@ -16,6 +16,7 @@ use crate::paths::clip_start;
 use crate::rows::Ctx;
 use crate::team::summary;
 use crate::theme::Tone;
+use crate::update::{Found, footer_text};
 use crate::width::{char_width, clip_width, text_width};
 
 /// What the input area shows.
@@ -75,6 +76,8 @@ pub struct DockState<'a> {
     pub bar: Bar<'a>,
     /// In an agent's chat: its name, and whether ctrl+c stops it.
     pub talk: Option<(&'a str, bool)>,
+    /// What the look for a newer version found, told at the right of the status row.
+    pub update: Option<&'a Found>,
 }
 
 /// Where a character of the input is drawn.
@@ -264,8 +267,20 @@ fn below_rows(state: &DockState, room: usize, ctx: &Ctx) -> Vec<String> {
     let context = state.context.map(|percent| format!("{percent}% context")).unwrap_or_default();
     let effort = if state.effort.is_empty() { String::new() } else { format!("effort {}", state.effort) };
     let facts: Vec<&str> = [state.model, &effort, state.branch, &context].into_iter().filter(|fact| !fact.is_empty()).collect();
-    let status = ctx.theme.paint(Tone::Grey, &clip_width(&format!("  {}", facts.join(" · ")), room));
+    let status = status_row(&format!("  {}", facts.join(" · ")), state.update, room, ctx);
     vec![status, mode_row(state, room, ctx)]
+}
+
+/// The status row: the facts on the left and, when there is one, the update line on the right.
+fn status_row(facts: &str, update: Option<&Found>, room: usize, ctx: &Ctx) -> String {
+    // The screen leaves the last column empty, so the line ends one before it.
+    let room = room - 1;
+    let Some((line, tone)) = update.and_then(footer_text).filter(|(line, _)| text_width(line) + 4 <= room) else {
+        return ctx.theme.paint(Tone::Grey, &clip_width(facts, room));
+    };
+    let left = clip_width(facts, room - text_width(&line) - 2);
+    let gap = " ".repeat(room - text_width(&left) - text_width(&line));
+    format!("{}{gap}{}", ctx.theme.paint(Tone::Grey, &left), ctx.theme.paint(tone, &line))
 }
 
 /// The mode in its color and what the keys do now; a notice or the shell hint takes its place.

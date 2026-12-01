@@ -1,0 +1,311 @@
+//! Updates: a check for a newer release at every start, an install of it in the
+//! background when Triton Code came from npm, the line under the input that says
+//! how that went, and the release notes shown once on the new version's first start.
+//!
+//! What was learned is kept in `update.json` in Triton Code's home folder.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+
+use crate::config::Settings;
+use crate::env::Env;
+use crate::theme::Tone;
+
+/// Where the newest release is described.
+pub const RELEASES_API: &str = "https://api.github.com/repos/bayshores/triton-code/releases/latest";
+
+/// Where every release's notes can be read.
+pub const RELEASES_PAGE: &str = "https://github.com/bayshores/triton-code/releases";
+
+/// The environment variable that turns the background install off.
+pub const DISABLE_NAME: &str = "TRITON_CODE_DISABLE_AUTOUPDATE";
+
+/// How long a check is trusted before the release page is asked again.
+const CHECK_EVERY_MS: u64 = 30 * 60 * 1_000;
+
+/// How long an install may hold the lock before another window may take it.
+const LOCK_STALE_MS: u64 = 10 * 60 * 1_000;
+
+/// A published release: its version and the points of its notes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    /// The version, without the leading "v".
+    pub version: String,
+    /// The notes' points, one per line, without their dash.
+    pub notes: Vec<String>,
+}
+
+/// What a check found and did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Found {
+    /// This is the newest version, or the release page could not be read.
+    #[default]
+    Newest,
+    /// A newer version was installed; it runs from the next start.
+    Installed(String),
+    /// A newer version is out and was not installed: built from source,
+    /// updates turned off, or Windows.
+    Available(String),
+    /// A newer version is out and installing it failed.
+    Failed(String),
+}
+
+/// Installs one version; says why when it could not.
+pub type Installer<'a> = &'a dyn Fn(&str) -> Result<(), String>;
+
+/// How this copy of Triton Code was installed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Install {
+    /// With npm, from a release's package file. The npm start script says so.
+    Npm,
+    /// Built from source with cargo.
+    Source,
+}
+
+/// How this copy was installed: the npm start script sets `TRITON_CODE_INSTALL=npm`.
+pub fn how_installed(env: &Env) -> Install {
+    if env.get("TRITON_CODE_INSTALL") == Some("npm") { Install::Npm } else { Install::Source }
+}
+
+/// Whether a newer version is installed without asking: an npm install, not on
+/// Windows (a running program cannot be replaced there), and not turned off by
+/// `TRITON_CODE_DISABLE_AUTOUPDATE` or `"autoUpdates": false` in triton.json.
+pub fn installs_itself(env: &Env, settings: &Settings, windows: bool) -> bool {
+    let off = env.filled(DISABLE_NAME).is_some_and(|value| value != "0") || settings.get("autoUpdates") == Some(&Value::Bool(false));
+    how_installed(env) == Install::Npm && !windows && !off
+}
+
+/// The npm package file of one release.
+pub fn package_url(version: &str) -> String {
+    format!("https://github.com/bayshores/triton-code/releases/download/v{version}/triton-code.tgz")
+}
+
+/// The command that installs one release.
+pub fn install_command(version: &str) -> String {
+    format!("npm install -g {}", package_url(version))
+}
+
+/// The version numbers of "1.2.3" or "v1.2.3"; none when it is not that shape.
+fn numbers(version: &str) -> Option<Vec<u64>> {
+    version.trim().trim_start_matches('v').split('.').map(|part| part.parse().ok()).collect()
+}
+
+/// Whether `latest` is a later version than `current`.
+pub fn is_newer(latest: &str, current: &str) -> bool {
+    match (numbers(latest), numbers(current)) {
+        (Some(latest), Some(current)) => latest > current,
+        _ => false,
+    }
+}
+
+/// The points of a release's notes: its lines that start with "- " or "* ".
+pub fn note_points(body: &str) -> Vec<String> {
+    let point = |line: &str| line.trim().strip_prefix("- ").or_else(|| line.trim().strip_prefix("* ")).map(str::to_string);
+    body.lines().filter_map(point).filter(|line| !line.starts_with("Install or update")).collect()
+}
+
+/// The release in the release page's answer; none when the answer is not one.
+pub fn read_release(answer: &str) -> Option<Release> {
+    let answer: Value = serde_json::from_str(answer).ok()?;
+    let version = answer["tag_name"].as_str()?.trim_start_matches('v').to_string();
+    numbers(&version)?;
+    Some(Release { version, notes: note_points(answer["body"].as_str().unwrap_or_default()) })
+}
+
+/// Ask the release page for the newest release, with `curl` as the gateway is asked.
+pub fn fetch_release() -> Option<Release> {
+    let mut curl = Command::new("curl");
+    curl.args(["-s", "-f", "-L", "--max-time", "10", "-H", "Accept: application/vnd.github+json", RELEASES_API]);
+    let output = curl.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    read_release(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn state_file(home: &Path) -> PathBuf {
+    home.join("update.json")
+}
+
+/// What update.json holds; an empty object when it is missing or broken.
+pub fn read_state(home: &Path) -> Value {
+    let text = fs::read_to_string(state_file(home)).unwrap_or_default();
+    serde_json::from_str::<Value>(&text).ok().filter(Value::is_object).unwrap_or_else(|| json!({}))
+}
+
+/// Set some values in update.json, keeping the others.
+pub fn write_state(home: &Path, patch: &Value) {
+    let mut state = read_state(home);
+    if let (Some(state), Some(patch)) = (state.as_object_mut(), patch.as_object()) {
+        state.extend(patch.clone());
+    }
+    let _ = fs::create_dir_all(home);
+    let _ = fs::write(state_file(home), format!("{state:#}\n"));
+}
+
+/// The release update.json knows of, when it knows one.
+pub fn saved_release(home: &Path) -> Option<Release> {
+    let state = read_state(home);
+    let version = state["version"].as_str()?.to_string();
+    let notes = state["notes"].as_array().map(|notes| notes.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    Some(Release { version, notes })
+}
+
+/// The newest release: asked for when the last check is older than half an hour, else the saved one.
+fn newest_release(home: &Path, now: u64, fetch: &dyn Fn() -> Option<Release>) -> Option<Release> {
+    let checked = read_state(home)["checked"].as_u64();
+    if checked.is_some_and(|checked| now.saturating_sub(checked) < CHECK_EVERY_MS) {
+        return saved_release(home);
+    }
+    let release = fetch()?;
+    write_state(home, &json!({ "checked": now, "version": release.version, "notes": release.notes }));
+    Some(release)
+}
+
+/// What the background check does: find the newest release, and install it when
+/// it is newer and `install` is given. `install` runs at most once per version.
+pub fn check(home: &Path, current: &str, now: u64, fetch: &dyn Fn() -> Option<Release>, install: Option<Installer>) -> Found {
+    let Some(release) = newest_release(home, now, fetch) else { return Found::Newest };
+    let version = release.version;
+    if !is_newer(&version, current) {
+        return Found::Newest;
+    }
+    let Some(install) = install else { return Found::Available(version) };
+    if read_state(home)["installed"].as_str() == Some(&version) {
+        return Found::Installed(version);
+    }
+    match install(&version) {
+        Ok(()) => {
+            write_state(home, &json!({ "installed": version }));
+            Found::Installed(version)
+        }
+        Err(_) => Found::Failed(version),
+    }
+}
+
+/// The line at the right end of the row under the input, and its color; none when there is nothing to say.
+pub fn footer_text(found: &Found) -> Option<(String, Tone)> {
+    match found {
+        Found::Newest => None,
+        Found::Installed(version) => Some((format!("updated to {version} · restart to use it"), Tone::Ok)),
+        Found::Available(version) => Some((format!("{version} is out · triton-code update"), Tone::Grey)),
+        Found::Failed(_) => Some(("update failed · triton-code update".to_string(), Tone::Bad)),
+    }
+}
+
+/// The notes to show at this start: the running version's, once. Later starts show none.
+pub fn notes_to_show(home: &Path, current: &str) -> Option<String> {
+    let release = saved_release(home).filter(|release| release.version == current && !release.notes.is_empty())?;
+    if read_state(home)["shown"].as_str() == Some(current) {
+        return None;
+    }
+    write_state(home, &json!({ "shown": current }));
+    Some(notes_text(&release, 5))
+}
+
+/// "New in <version>:" and up to `most` points; 0 shows every point.
+pub fn notes_text(release: &Release, most: usize) -> String {
+    let shown = if most == 0 { release.notes.len() } else { most.min(release.notes.len()) };
+    let mut lines = vec![format!("New in {}:", release.version)];
+    lines.extend(release.notes.iter().take(shown).map(|point| format!("• {point}")));
+    if shown < release.notes.len() {
+        lines.push(format!("/release-notes shows {} more", release.notes.len() - shown));
+    }
+    lines.join("\n")
+}
+
+/// What /release-notes says: the saved notes of the running version, or where to read them.
+pub fn release_notes_text(home: &Path, current: &str) -> String {
+    match saved_release(home).filter(|release| release.version == current && !release.notes.is_empty()) {
+        Some(release) => format!("{}\nEvery release: {RELEASES_PAGE}", notes_text(&release, 0)),
+        None => format!("No notes are saved for {current}. Every release's notes: {RELEASES_PAGE}"),
+    }
+}
+
+/// Take the install lock; false while another window installs. A lock older than ten minutes is taken over.
+fn take_lock(home: &Path, now: u64) -> bool {
+    let lock = home.join("update.lock");
+    let held_since = fs::read_to_string(&lock).ok().and_then(|text| text.trim().parse::<u64>().ok());
+    if held_since.is_some_and(|since| now.saturating_sub(since) < LOCK_STALE_MS) {
+        return false;
+    }
+    let _ = fs::remove_file(&lock);
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, now.to_string().as_bytes()))
+        .is_ok()
+}
+
+/// Install a release with npm, writing what npm prints to update.log.
+pub fn npm_install(home: &Path, version: &str, now: u64) -> Result<(), String> {
+    if !take_lock(home, now) {
+        return Err("another window is installing it".to_string());
+    }
+    let outcome = run_npm(home, version);
+    let _ = fs::remove_file(home.join("update.lock"));
+    outcome
+}
+
+fn run_npm(home: &Path, version: &str) -> Result<(), String> {
+    let log = fs::File::create(home.join("update.log")).map_err(|error| error.to_string())?;
+    let errors = log.try_clone().map_err(|error| error.to_string())?;
+    let mut npm = Command::new("npm");
+    npm.args(["install", "-g", &package_url(version)]).stdin(Stdio::null()).stdout(log).stderr(errors);
+    match npm.status() {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("npm ended with {status}")),
+        Err(error) => Err(format!("npm could not be started: {error}")),
+    }
+}
+
+/// What `triton-code update` prints, given how it was installed and what the release page says.
+pub fn update_lines(current: &str, install: Install, windows: bool, latest: Option<&Release>) -> (Vec<String>, bool) {
+    let mut lines = vec![format!("Triton Code {current} · checking for a newer version…")];
+    let Some(release) = latest else {
+        lines.push(format!("The release page could not be read. Check your network, or see {RELEASES_PAGE}"));
+        return (lines, false);
+    };
+    if !is_newer(&release.version, current) {
+        lines.push(format!("{current} is the newest version."));
+        return (lines, false);
+    }
+    match (install, windows) {
+        (Install::Source, _) => lines.push(format!("{} is out. Built from source: git pull, then cargo build --release.", release.version)),
+        (Install::Npm, true) => lines.push(format!("{} is out. Close Triton Code, then run:\n{}", release.version, install_command(&release.version))),
+        (Install::Npm, false) => return (lines, true),
+    }
+    (lines, false)
+}
+
+/// `triton-code update`: check now and install when it can. Returns the exit code.
+pub fn update_command(home: &Path, env: &Env, current: &str, now: u64) -> i32 {
+    let latest = fetch_release();
+    if let Some(release) = &latest {
+        write_state(home, &json!({ "checked": now, "version": release.version, "notes": release.notes }));
+    }
+    let (lines, install) = update_lines(current, how_installed(env), cfg!(windows), latest.as_ref());
+    println!("{}", lines.join("\n"));
+    let unread = i32::from(latest.is_none());
+    let Some(version) = latest.filter(|_| install).map(|release| release.version) else { return unread };
+    println!("Installing {version}…");
+    match npm_install(home, &version, now) {
+        Ok(()) => {
+            write_state(home, &json!({ "installed": version }));
+            println!("Updated {current} → {version}. Start triton-code again to use it.");
+            0
+        }
+        Err(reason) => {
+            println!(
+                "The install failed: {reason}. What npm said is in {}.\nTry it yourself:\n{}",
+                home.join("update.log").display(),
+                install_command(&version)
+            );
+            1
+        }
+    }
+}

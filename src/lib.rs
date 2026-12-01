@@ -54,6 +54,7 @@ pub mod terminal_setup;
 pub mod theme;
 pub mod transcript;
 pub mod tui;
+pub mod update;
 pub mod view;
 pub mod width;
 pub mod words;

@@ -60,6 +60,7 @@ mod terminal_setup;
 mod theme;
 mod transcript;
 mod tui;
+mod update;
 mod view;
 mod width;
 mod words;

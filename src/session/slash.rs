@@ -32,6 +32,7 @@ impl Session {
         match command.name.as_str() {
             "help" => self.help_command(),
             "status" | "usage" | "config" | "memory" | "permissions" => self.report(&command.name),
+            "release-notes" => self.say(&crate::update::release_notes_text(&self.setup.config.home, env!("CARGO_PKG_VERSION"))),
             "mode" => self.mode_command(&command.arg),
             "model" => self.model_command(&command.arg),
             "effort" => self.effort_command(&command.arg),

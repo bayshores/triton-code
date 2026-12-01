@@ -60,6 +60,8 @@ pub struct Flags {
     pub help: bool,
     /// Show the version.
     pub version: bool,
+    /// `triton-code update`: install a newer version, if there is one.
+    pub update: bool,
 }
 
 /// Set a flag that takes no value; false when `token` is not one.
@@ -69,6 +71,7 @@ fn set_switch(flags: &mut Flags, token: &str) -> bool {
         "--plain" => flags.plain = true,
         "-h" | "--help" => flags.help = true,
         "-v" | "--version" => flags.version = true,
+        "update" => flags.update = true,
         _ => return false,
     }
     true
@@ -126,6 +129,7 @@ pub fn usage_text() -> String {
         "  --plain             plain lines instead of the live interface",
         "  -h, --help          show this help",
         "  -v, --version       show the version",
+        "  update              install a newer version, if there is one",
     ]
     .join("\n")
 }

@@ -62,6 +62,8 @@ impl View {
 /// The interface's own state.
 #[derive(Debug, Default)]
 pub struct Tui {
+    /// What the look for a newer version found; told at the right of the row under the input.
+    pub update: crate::update::Found,
     /// The text being typed.
     pub editor: Editor,
     keys: bool,
@@ -336,6 +338,7 @@ impl Tui {
             help: self.help,
             team: session.team_counts(),
             notice,
+            update: Some(&self.update),
             ..DockState::default()
         }
     }

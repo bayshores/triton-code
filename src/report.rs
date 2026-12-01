@@ -99,8 +99,18 @@ pub fn config_text(home: &Path, settings: &Settings) -> String {
         ("mode", format!("{}   change: /mode <mode>", saved("mode", "auto is used"))),
         ("tui", format!("{}   change: /tui fullscreen | default", saved("tui", "fullscreen is used"))),
         ("workingWords", format!("{words}   change: edit the file")),
+        ("autoUpdates", format!("{}   change: edit the file", auto_updates(settings))),
     ];
     format!("settings file: {}\n{}", home.join("triton.json").display(), table(&rows))
+}
+
+/// Whether newer versions install themselves, as /config says it.
+fn auto_updates(settings: &Settings) -> &'static str {
+    match settings.get("autoUpdates").and_then(serde_json::Value::as_bool) {
+        Some(false) => "false (a newer version is only told)",
+        Some(true) => "true",
+        None => "(not saved; newer versions install themselves)",
+    }
 }
 
 /// Nearest folder at or above `cwd` holding a `.git` entry, else `cwd` itself.

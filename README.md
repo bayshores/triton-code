@@ -24,6 +24,22 @@ npm install -g https://github.com/bayshores/triton-code/releases/latest/download
 This installs the `triton-code` command and, beside it, the Codex engine it was
 tested with (`codex-cli 0.169.0`). A Codex you already have is not touched.
 
+### Updates
+
+Installed this way, Triton Code keeps itself up to date. At each start it looks
+for a newer release (at most every half hour) and installs it in the background
+while you work. The row under the input then says
+`updated to 0.7.0 · restart to use it`; the next start runs the new version and
+shows what is new in it once. `/release-notes` shows that again.
+
+- `triton-code update` looks now and installs a newer version, if there is one.
+- To turn the background install off, set `TRITON_CODE_DISABLE_AUTOUPDATE=1` or
+  put `"autoUpdates": false` in `~/.triton-code/triton.json`. Triton Code then
+  only says when a newer version is out.
+- On Windows a running program cannot be replaced, so Triton Code only says when
+  a newer version is out: close it, then run `triton-code update`.
+- What npm printed during the last install is in `~/.triton-code/update.log`.
+
 ## Your key
 
 Triton Code needs a TritonAI API key from UC San Diego in the environment
@@ -299,6 +315,7 @@ a folder or a Git repository that lists plugins.
 | `TRITON_BASE_URL` | the gateway | `https://tritonai-api.ucsd.edu` |
 | `TRITON_CODE_HOME` | where Triton Code keeps its files | `~/.triton-code` |
 | `TRITON_CODEX_BIN` | the engine program | `codex`; the npm install sets it |
+| `TRITON_CODE_DISABLE_AUTOUPDATE` | `1` turns the background install off | not set |
 
 Triton Code keeps its files in `~/.triton-code`: `triton.json` (the saved mode,
 model, effort and view; `/config` explains each value), the inputs you typed, and

@@ -10,6 +10,7 @@ use triton_code::form::{Place, field_card, fields_from};
 use triton_code::rows::Ctx;
 use triton_code::theme::PLAIN;
 use triton_code::transcript::{ChangeKind, FileChange};
+use triton_code::update::Found;
 
 pub const CTX: Ctx = Ctx { theme: PLAIN, width: 60, cwd: Some("/work"), home: "/home/x", verbose: false, now: 0, utc_offset: 0 };
 
@@ -41,6 +42,7 @@ pub const BASE: DockState = DockState {
     locked: false,
     bar: Bar { agents: &[], shown: None, focus: None },
     talk: None,
+    update: None,
 };
 
 fn chars(text: &str) -> Vec<char> {
@@ -138,7 +140,7 @@ fn a_long_list_shows_a_window_that_follows_the_chosen_row() {
     let line = chars("/");
     let top = dock(&typed(&line));
     assert_eq!(top.list.map(|list| (list.start, list.count)), Some((0, 6)));
-    assert_eq!(top.lines[7], "    21 more · ↑↓ to move, or keep typing");
+    assert_eq!(top.lines[7], "    22 more · ↑↓ to move, or keep typing");
     let down = dock(&DockState { menu: 17, ..typed(&line) });
     assert_eq!(down.list.map(|list| (list.start, list.count)), Some((12, 6)));
     assert!(down.lines[6].starts_with("  ▸ /config"));
@@ -269,4 +271,14 @@ fn with_teammates_the_mode_row_counts_them_and_says_what_escape_stops() {
         let row = dock(&DockState { busy, team, ..BASE }).lines.last().cloned().unwrap_or_default();
         assert!(row.starts_with(start), "{row}");
     }
+}
+
+#[test]
+fn an_update_is_told_at_the_right_of_the_status_row() {
+    let installed = Found::Installed("0.7.0".to_string());
+    let row = dock(&DockState { update: Some(&installed), ..BASE }).lines[4].clone();
+    assert!(row.starts_with("  api-glm-5.3 · main"), "{row}");
+    assert!(row.ends_with("updated to 0.7.0 · restart to use it"), "{row}");
+    assert_eq!(triton_code::width::text_width(&row), 59);
+    assert_eq!(dock(&DockState { update: Some(&Found::Newest), ..BASE }).lines[4], "  api-glm-5.3 · main · 4% context");
 }

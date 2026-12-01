@@ -17,7 +17,8 @@ if (!existsSync(program)) {
   process.exit(1);
 }
 
-const env = { ...process.env };
+// TRITON_CODE_INSTALL tells the program it came from npm, so it may update itself.
+const env = { ...process.env, TRITON_CODE_INSTALL: "npm" };
 if (!env.TRITON_CODEX_BIN) {
   try {
     const codex = path.dirname(require.resolve("@openai/codex/package.json"));

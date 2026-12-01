@@ -14,7 +14,7 @@ use triton_code::browser::open_address;
 use triton_code::clipboard::copy_text;
 use triton_code::clock::{now_ms, utc_offset};
 use triton_code::config::read_settings;
-use triton_code::config::{Config, KEY_NAME, load_config};
+use triton_code::config::{Config, KEY_NAME, load_config, resolve_home};
 use triton_code::engine::{Engine, log_out};
 use triton_code::env::Env;
 use triton_code::fault::Fault;
@@ -30,6 +30,7 @@ use triton_code::session::{Effect, Session, Setup};
 use triton_code::theme::{Theme, color_support};
 use triton_code::transcript::Collapse;
 use triton_code::tui::{Tui, View};
+use triton_code::update::{Found, Installer, check, fetch_release, footer_text, installs_itself, notes_to_show, npm_install, update_command};
 use triton_code::words::{own_words, pick_word};
 
 fn main() {
@@ -51,6 +52,9 @@ fn run(argv: &[&str], env: &Env) -> Result<i32, Fault> {
     if flags.version {
         println!("triton-code {}\n{NOTICE}", env!("CARGO_PKG_VERSION"));
         return Ok(0);
+    }
+    if flags.update {
+        return Ok(update_command(&resolve_home(env), env, env!("CARGO_PKG_VERSION"), now_ms()));
     }
     let config = load_config(env, &flags)?;
     prepare_console();
@@ -114,6 +118,27 @@ impl Place<'_> {
         std::thread::spawn(move || {
             let _ = sender.send(Event::Models(fetch_models(&base_url, &key)));
         });
+    }
+
+    /// Look for a newer version on another thread, and install it when this copy
+    /// may update itself; what happened comes back as an event.
+    fn look_for_update(&self, sender: &mpsc::Sender<Event>) {
+        let (home, sender) = (self.config.home.clone(), sender.clone());
+        let installs = installs_itself(self.env, &read_settings(&home), cfg!(windows));
+        std::thread::spawn(move || {
+            let install = |version: &str| npm_install(&home, version, now_ms());
+            let install: Option<Installer> = if installs { Some(&install) } else { None };
+            let found = check(&home, env!("CARGO_PKG_VERSION"), now_ms(), &fetch_release, install);
+            let _ = sender.send(Event::Update(found));
+        });
+    }
+
+    /// Under the header, the running version's notes once; then look for a newer version.
+    fn updates(&self, session: &mut Session, sender: &mpsc::Sender<Event>) {
+        if let Some(notes) = notes_to_show(&self.config.home, env!("CARGO_PKG_VERSION")) {
+            session.log.note(&notes, None, false);
+        }
+        self.look_for_update(sender);
     }
 
     /// Run the engine's logout command on another thread; what it printed comes back as an event.
@@ -186,6 +211,32 @@ enum Event {
     Models(Result<Vec<String>, String>),
     /// The engine's logout command ended, for this MCP server.
     LoggedOut(String, Result<String, String>),
+    /// The look for a newer version ended.
+    Update(Found),
+}
+
+/// Hand one event to the plain session; true when the input ended.
+fn plain_event(event: Event, plain: &mut Plain, session: &mut Session, engine: &mut Engine) -> bool {
+    match event {
+        Event::Engine(incoming) => session.incoming(engine, incoming),
+        Event::Line(line) => {
+            plain.typed();
+            session.line(engine, &line);
+        }
+        Event::InputEnd => return true,
+        Event::Models(models) => session.models_listed(models),
+        Event::LoggedOut(name, outcome) => session.logged_out(engine, &name, outcome),
+        Event::Update(found) => tell_update(session, &found),
+        Event::Terminal(_) => {}
+    }
+    false
+}
+
+/// Plain lines: what the look for a newer version found, as a line of its own.
+fn tell_update(session: &mut Session, found: &Found) {
+    if let Some((text, tone)) = footer_text(found) {
+        session.log.note(&text, Some(tone), false);
+    }
 }
 
 /// Read the input's lines on their own thread, so the engine's lines are not held up.
@@ -208,20 +259,11 @@ fn plain(place: &Place, flags: &Flags) -> Result<i32, Fault> {
     let mut out = std::io::stdout();
     let mut session = place.session(false);
     session.open(&mut engine, env!("CARGO_PKG_VERSION"), flags.resume.as_deref(), flags.continue_last);
+    place.updates(&mut session, &sender);
     let (mut plain, mut ended) = (Plain::default(), false);
     for event in inbox {
         session.log.now = now_ms();
-        match event {
-            Event::Engine(incoming) => session.incoming(&mut engine, incoming),
-            Event::Line(line) => {
-                plain.typed();
-                session.line(&mut engine, &line);
-            }
-            Event::InputEnd => ended = true,
-            Event::Models(models) => session.models_listed(models),
-            Event::LoggedOut(name, outcome) => session.logged_out(&mut engine, &name, outcome),
-            Event::Terminal(_) => {}
-        }
+        ended |= plain_event(event, &mut plain, &mut session, &mut engine);
         if ended {
             session.drain(&mut engine);
         }
@@ -323,6 +365,7 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
     let (mut tui, mut ticked) = (Tui::new(&place.config.home, place.cwd, place.view(), raw.keyboard), Instant::now());
     session.set_collapse(tui.collapse());
     session.open(&mut engine, env!("CARGO_PKG_VERSION"), flags.resume.as_deref(), flags.continue_last);
+    place.updates(&mut session, &sender);
     loop {
         let first = inbox.recv_timeout(if session.working() { TICK } else { IDLE }).ok();
         for event in first.into_iter().chain(inbox.try_iter()) {
@@ -372,6 +415,7 @@ fn live_event(event: Event, tui: &mut Tui, session: &mut Session, engine: &mut E
         Event::Terminal(TermEvent::Resize(..)) => tui.resized(),
         Event::Models(models) => session.models_listed(models),
         Event::LoggedOut(name, outcome) => session.logged_out(engine, &name, outcome),
+        Event::Update(found) => tui.update = found,
         Event::Terminal(_) | Event::Line(_) | Event::InputEnd => {}
     }
 }

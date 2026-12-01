@@ -46,3 +46,10 @@ fn the_help_lists_every_mode() {
     assert!(usage_text().contains("supervised | edits | auto | full | plan"));
     assert!(usage_text().contains("gateway model (default: api-deepseek-4.1-flash)"));
 }
+
+#[test]
+fn update_is_a_command_the_help_names() {
+    assert!(parse_args(&["update"]).unwrap().update);
+    assert!(!parse_args(&[]).unwrap().update);
+    assert!(usage_text().contains("update              install a newer version"));
+}

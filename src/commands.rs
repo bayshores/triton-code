@@ -39,7 +39,7 @@ pub struct MenuItem {
 /// A command as listed: its name, what may follow it, and what it does.
 type Entry = (&'static str, &'static str, &'static str);
 
-const ENTRIES: [Entry; 27] = [
+const ENTRIES: [Entry; 28] = [
     ("help", "", "Show the commands and the keys"),
     ("model", "[name]", "Show or switch the model"),
     ("effort", "[level]", "Show or set how long the model thinks: low | high | default"),
@@ -58,6 +58,7 @@ const ENTRIES: [Entry; 27] = [
     ("status", "", "Show the model, the mode, the gateway and the folders"),
     ("usage", "", "Show the tokens used and how full the conversation is"),
     ("config", "", "Show Triton Code's settings file and how to change each value"),
+    ("release-notes", "", "Show what is new in this version"),
     ("memory", "", "List the AGENTS.md files the agent reads"),
     ("permissions", "", "Show what the mode asks about"),
     ("init", "", "Ask the agent to write an AGENTS.md for this project"),
