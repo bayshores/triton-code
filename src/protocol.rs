@@ -146,6 +146,25 @@ fn sandbox_policy(mode: Mode) -> Value {
     }
 }
 
+/// What tells the model about the more folders it may work in; the folders follow it.
+pub const FOLDERS_NOTE: &str = "Note from Triton Code: besides the working folder, you may also read and write files in these folders:";
+
+/// Let a turn write in more folders. A `workspaceWrite` sandbox gets them as writable
+/// roots; a read-only one asks before any change, and full access fences nothing. With
+/// `tell`, the model is told about them in a second part of the message.
+pub fn add_folders(params: &mut Value, folders: &[String], tell: bool) {
+    if folders.is_empty() {
+        return;
+    }
+    if params["sandboxPolicy"]["type"] == "workspaceWrite" {
+        params["sandboxPolicy"]["writableRoots"] = json!(folders);
+    }
+    if tell {
+        let note = json!({ "type": "text", "text": format!("{FOLDERS_NOTE} {}", folders.join(", ")), "text_elements": [] });
+        params["input"].as_array_mut().into_iter().for_each(|items| items.push(note.clone()));
+    }
+}
+
 /// Send a message. The mode, the model and the effort travel with every turn,
 /// because the engine keeps a turn's settings for the turns after it. No effort
 /// is sent as none, which also takes back the effort of an earlier turn.

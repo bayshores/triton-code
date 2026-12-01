@@ -37,6 +37,10 @@ pub struct Status<'a> {
     pub thread: Option<&'a str>,
     /// The engine's version, once it has said it.
     pub engine: Option<&'a str>,
+    /// The conversation's name, once it has one (/rename).
+    pub name: Option<&'a str>,
+    /// More folders the agent may work in (/add-dir).
+    pub folders: &'a [String],
 }
 
 /// The command that installs Triton Code with the engine it is tested with. The README gives the same one.
@@ -59,7 +63,7 @@ pub fn engine_note(version: &str) -> Option<String> {
 
 /// /status: what this session runs with.
 pub fn status_text(status: &Status) -> String {
-    table(&[
+    let mut rows = vec![
         ("model", status.model.to_string()),
         ("effort", status.effort.to_string()),
         ("mode", status.mode.to_string()),
@@ -68,7 +72,14 @@ pub fn status_text(status: &Status) -> String {
         ("home", status.home.to_string()),
         ("conversation", status.thread.unwrap_or("not started yet").to_string()),
         ("engine", engine_text(status.engine)),
-    ])
+    ];
+    if let Some(name) = status.name {
+        rows.insert(6, ("name", name.to_string()));
+    }
+    if !status.folders.is_empty() {
+        rows.insert(5, ("more folders", status.folders.join(", ")));
+    }
+    table(&rows)
 }
 
 /// /usage: the tokens used so far, and how full the conversation is.

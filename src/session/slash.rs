@@ -19,7 +19,7 @@ use crate::report::{Status, config_text, export_name, export_text, instruction_f
 use crate::terminal_setup::setup_terminal;
 
 /// Commands that need the engine between turns.
-const BETWEEN_TURNS: [&str; 5] = ["compact", "init", "resume", "clear", "rewind"];
+const BETWEEN_TURNS: [&str; 7] = ["compact", "init", "resume", "clear", "rewind", "fork", "review"];
 
 impl Session {
     /// Run a slash command. It is answered at once, even during a turn.
@@ -71,6 +71,10 @@ impl Session {
             "resume" => self.resume_command(link, &command.arg),
             "clear" => self.clear_command(link),
             "rewind" => self.rewind(),
+            "rename" => self.rename_command(link, &command.arg),
+            "fork" => self.fork_command(link),
+            "review" => self.review_command(link, &command.arg),
+            "add-dir" => self.add_dir_command(&command.arg),
             name => self.unknown_command(name),
         }
     }
@@ -89,6 +93,8 @@ impl Session {
                 home: &home,
                 thread: self.thread.as_deref(),
                 engine: self.engine.as_deref(),
+                name: self.threads.name.as_deref(),
+                folders: &self.threads.folders,
             }),
             "usage" => self.usage(),
             "config" => config_text(&config.home, &read_settings(&config.home)),
@@ -237,7 +243,7 @@ impl Session {
             return;
         }
         let id = match arg.parse::<usize>() {
-            Ok(number) => self.listed.get(number.wrapping_sub(1)).map(|(id, _)| id.clone()),
+            Ok(number) => self.threads.listed.get(number.wrapping_sub(1)).map(|(id, _)| id.clone()),
             Err(_) => Some(arg.to_string()),
         };
         let Some(id) = id else {
@@ -262,6 +268,7 @@ impl Session {
         self.help.reports.clear();
         self.log.clear();
         self.thread = None;
+        (self.threads.name, self.threads.told) = (None, false);
         self.plan.clear();
         self.feed.tokens = 0;
         self.feed.context = None;

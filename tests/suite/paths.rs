@@ -1,6 +1,6 @@
 //! Paths on screen: short when possible, and never cut so the file name is lost.
 
-use triton_code::paths::{clip_end, clip_folder, clip_start, display_path, plain_path};
+use triton_code::paths::{clip_end, clip_folder, clip_start, display_path, plain_path, real_folder};
 
 #[test]
 fn a_path_inside_the_working_folder_is_shown_relative_to_it() {
@@ -43,4 +43,18 @@ fn a_windows_real_path_loses_its_prefix() {
     assert_eq!(plain_path(r"\\?\C:\work\app"), r"C:\work\app");
     assert_eq!(plain_path(r"\\?\UNC\server\share"), r"\\?\UNC\server\share");
     assert_eq!(plain_path("/work/app"), "/work/app");
+}
+
+#[test]
+fn a_folder_to_add_is_found_from_the_working_folder_or_home_and_must_be_a_folder() {
+    let root = crate::temp_dir("paths-real-folder");
+    std::fs::create_dir_all(root.join("docs")).expect("a folder");
+    std::fs::write(root.join("note.txt"), "x").expect("a file");
+    let real = |path: &std::path::Path| plain_path(&std::fs::canonicalize(path).expect("a real path").to_string_lossy()).to_string();
+    let cwd = root.to_string_lossy().into_owned();
+    assert_eq!(real_folder("docs", &cwd, "/nowhere"), Ok(real(&root.join("docs"))));
+    assert_eq!(real_folder("~/docs", "/nowhere", &cwd), Ok(real(&root.join("docs"))));
+    assert_eq!(real_folder(&real(&root.join("docs")), "/nowhere", "/nowhere"), Ok(real(&root.join("docs"))));
+    assert_eq!(real_folder("missing", &cwd, "/nowhere"), Err("There is no folder missing.".to_string()));
+    assert_eq!(real_folder("note.txt", &cwd, "/nowhere"), Err("note.txt is a file, not a folder.".to_string()));
 }

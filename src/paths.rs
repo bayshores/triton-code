@@ -35,6 +35,20 @@ pub fn plain_path(path: &str) -> &str {
     }
 }
 
+/// The real form of a folder typed by the user: found from `cwd`, or from `home`
+/// when it starts with `~`. The error says, in words, why it is not a folder.
+pub fn real_folder(asked: &str, cwd: &str, home: &str) -> Result<String, String> {
+    let typed = match asked.strip_prefix('~') {
+        Some(rest) => Path::new(home).join(rest.trim_start_matches(['/', '\\'])),
+        None => Path::new(cwd).join(asked),
+    };
+    let real = std::fs::canonicalize(&typed).map_err(|_| format!("There is no folder {asked}."))?;
+    if !real.is_dir() {
+        return Err(format!("{asked} is a file, not a folder."));
+    }
+    Ok(plain_path(&real.to_string_lossy()).to_string())
+}
+
 fn length(text: &str) -> usize {
     text.chars().count()
 }

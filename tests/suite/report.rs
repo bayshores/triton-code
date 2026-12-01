@@ -22,11 +22,13 @@ fn status_lines_up_its_values() {
         home: "/home/x/.triton-code",
         thread: None,
         engine: None,
+        name: None,
+        folders: &[],
     };
     let text = status_text(&status);
     assert!(text.starts_with("model:        api-glm-5.3\neffort:       high\nmode:         auto\ngateway:      https://gateway/v1\n"), "{text}");
     assert!(text.ends_with("conversation: not started yet\nengine:       not known yet"));
-    let newer = status_text(&Status { engine: Some("0.200.1"), ..status });
+    let newer = status_text(&Status { engine: Some("0.200.1"), ..status.clone() });
     assert!(newer.ends_with(&format!("engine:       Codex 0.200.1 (tested with {TESTED_ENGINE})")), "{newer}");
 }
 
@@ -103,4 +105,15 @@ fn the_export_file_is_named_for_the_local_date_and_time() {
     let (year, month, day, ..) = civil_time(moment, -8 * 3_600);
     assert_eq!((year, month, day), (2026, 11, 27));
     assert!(export_name(moment, -8 * 3_600).starts_with("triton-code-2026-11-27-") && export_name(moment, 0).ends_with(".txt"));
+}
+
+#[test]
+fn status_gives_the_name_and_the_more_folders_when_there_are_some() {
+    let folders = ["/docs".to_string(), "/data".to_string()];
+    let base = Status { model: "m", effort: "e", mode: "auto", cwd: "/work", ..Status::default() };
+    let text = status_text(&Status { name: Some("tide work"), folders: &folders, ..base.clone() });
+    assert!(text.contains("folder:       /work\nmore folders: /docs, /data\n"), "{text}");
+    assert!(text.contains("name:         tide work\nconversation: "), "{text}");
+    let plain = status_text(&base);
+    assert!(!plain.contains("name:") && !plain.contains("more folders:"), "{plain}");
 }

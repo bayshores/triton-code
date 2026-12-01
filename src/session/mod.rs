@@ -8,9 +8,12 @@ mod custom;
 mod events;
 mod extend;
 mod fill;
+mod folders;
 mod helpers;
 mod hooked;
 mod login;
+mod naming;
+mod review;
 mod rewinding;
 mod slash;
 mod team;
@@ -94,6 +97,10 @@ pub(crate) enum Sent {
     Team(&'static str),
     /// The engine forgets the turns from the checkpoint at `index` on; with `code` the files go back too.
     Rewind { index: usize, code: bool },
+    /// The conversation is given this name.
+    Named(String),
+    /// A copy of the conversation `from` is made, to go on in.
+    Fork { from: String },
     /// Anything else; the words name it when it fails.
     Other(&'static str),
 }
@@ -158,7 +165,7 @@ pub struct Session {
     pub(crate) waiting: VecDeque<String>,
     pub(crate) asks: VecDeque<Ask>,
     pub(crate) sent: HashMap<u64, Sent>,
-    pub(crate) listed: Vec<(String, String)>,
+    pub(crate) threads: naming::Threads,
     pub(crate) plan: String,
     pub(crate) plan_fresh: bool,
     pub(crate) stopping: bool,
@@ -198,7 +205,7 @@ impl Session {
             waiting: VecDeque::new(),
             asks: VecDeque::new(),
             sent: HashMap::new(),
-            listed: Vec::new(),
+            threads: naming::Threads::default(),
             plan: String::new(),
             plan_fresh: false,
             stopping: false,
@@ -280,7 +287,10 @@ impl Session {
     /// conversation is open yet, or the list of conversations, or an answer
     /// to `/mcp` or `/plugins`, is on its way.
     pub fn must_wait(&self) -> bool {
-        self.busy || self.thread.is_none() || self.extending() || self.sent.values().any(|sent| matches!(sent, Sent::Threads | Sent::Rewind { .. }))
+        self.busy
+            || self.thread.is_none()
+            || self.extending()
+            || self.sent.values().any(|sent| matches!(sent, Sent::Threads | Sent::Rewind { .. } | Sent::Fork { .. }))
     }
 
     /// True while a step of `/mcp` or `/plugins` waits for the engine's answer, or a logout runs.
@@ -317,6 +327,7 @@ impl Session {
         let mut params = turn_start(&thread, text, self.mode, &self.model, effort);
         self.attach_skill(&mut params, text);
         self.attach_images(&mut params, text);
+        self.with_folders(&mut params);
         self.plan_fresh = false;
         self.sent.insert(link.request("turn/start", params), Sent::Other("The message"));
         self.busy = true;

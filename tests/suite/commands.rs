@@ -22,6 +22,7 @@ fn only_listed_commands_are_commands() {
     assert!(is_command("/mcp add docs node server.js") && is_command("/plugins"));
     assert!(!is_command("/usr/bin/env") && !is_command("status"));
     assert!(command_list().iter().any(|item| item.name == "/compact" && item.about.starts_with("Summarize")));
+    assert!(["/rename x", "/fork", "/review", "/add-dir ../docs"].iter().all(|line| is_command(line)));
 }
 
 #[test]

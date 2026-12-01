@@ -119,3 +119,14 @@ fn a_request_the_engine_rejects_and_an_engine_that_stops_both_end_the_run() {
     assert_eq!(shot.handle(&mut link, Incoming::Closed, &CTX, &mut out), Step::Done(1));
     assert_eq!(String::from_utf8(out).unwrap(), "unknown model\nThe engine stopped before it answered.\n");
 }
+
+#[test]
+fn more_folders_go_with_the_one_message() {
+    let mut link = FakeLink::default();
+    let mut shot = OneShot::begin(&mut link, "/work", "say hi", Mode::Edits, "api-glm-5.3", None, "Surfed");
+    shot.add_folders(vec!["/docs".to_string()]);
+    let opened = Incoming::Answer { id: 1, outcome: Ok(json!({ "thread": { "id": "t1" } })) };
+    shot.handle(&mut link, opened, &CTX, &mut Vec::new());
+    assert_eq!(link.requests[1].1["sandboxPolicy"]["writableRoots"], json!(["/docs"]));
+    assert!(link.requests[1].1["input"][1]["text"].as_str().is_some_and(|text| text.ends_with("/docs")));
+}

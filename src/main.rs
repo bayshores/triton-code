@@ -22,7 +22,7 @@ use triton_code::keys::{editor_key, mouse_event, set_enhanced_keys};
 use triton_code::look::NOTICE;
 use triton_code::models::fetch_models;
 use triton_code::oneshot::{OneShot, Step};
-use triton_code::paths::{home_dir, plain_path};
+use triton_code::paths::{home_dir, plain_path, real_folder};
 use triton_code::plain::Plain;
 use triton_code::protocol::Incoming;
 use triton_code::rows::Ctx;
@@ -58,9 +58,10 @@ fn run(argv: &[&str], env: &Env) -> Result<i32, Fault> {
     }
     let config = load_config(env, &flags)?;
     prepare_console();
-    let cwd = working_folder(&flags)?;
+    let (cwd, home) = (working_folder(&flags)?, home_dir());
+    let folders = flags.add_dirs.iter().map(|asked| real_folder(asked, &cwd, &home).map_err(Fault::Config)).collect::<Result<Vec<_>, _>>()?;
     let theme = Theme::new(color_support(std::io::stdout().is_terminal(), env));
-    let place = Place { config: &config, env, cwd: &cwd, home: home_dir(), utc_offset: utc_offset(), theme };
+    let place = Place { config: &config, env, cwd: &cwd, home, utc_offset: utc_offset(), theme, folders };
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && env.get("TERM") != Some("dumb");
     match &flags.print {
         Some(prompt) => one_shot(&place, prompt, flags.mode.unwrap_or(Mode::Supervised)),
@@ -86,6 +87,8 @@ struct Place<'a> {
     home: String,
     utc_offset: i64,
     theme: Theme,
+    /// More folders the agent may work in (`--add-dir`), in their real form.
+    folders: Vec<String>,
 }
 
 impl Place<'_> {
@@ -100,7 +103,9 @@ impl Place<'_> {
         let (config, cwd, home) = (self.config.clone(), self.cwd.to_string(), self.home.clone());
         // Teams need a person: the live interface, or the plain one in a terminal.
         let team = live || std::io::stdin().is_terminal();
-        Session::new(Setup { config, cwd, home, utc_offset: self.utc_offset, words: own_words(), live, team, collapse: Collapse::Looks })
+        let mut session = Session::new(Setup { config, cwd, home, utc_offset: self.utc_offset, words: own_words(), live, team, collapse: Collapse::Looks });
+        self.folders.iter().for_each(|folder| session.add_folder(folder.clone()));
+        session
     }
 
     /// Start the engine; its lines arrive as events.
@@ -187,6 +192,7 @@ fn one_shot(place: &Place, prompt: &str, mode: Mode) -> Result<i32, Fault> {
     let word = pick_word(&own_words(), f64::from(now_ms() as u32 % 1_000) / 1_000.0).done.clone();
     let config = &place.config;
     let mut shot = OneShot::begin(&mut engine, place.cwd, prompt, mode, &config.model, config.effort.as_deref(), &word);
+    shot.add_folders(place.folders.clone());
     for event in inbox {
         let Event::Engine(incoming) = event else { continue };
         if let Step::Done(code) = shot.handle(&mut engine, incoming, &place.ctx(), &mut out) {

@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::args::Mode;
 use crate::feed::{FeedState, feed};
 use crate::printer::Printer;
-use crate::protocol::{Incoming, Link, refusal, thread_start, turn_start};
+use crate::protocol::{Incoming, Link, add_folders, refusal, thread_start, turn_start};
 use crate::rows::Ctx;
 use crate::transcript::{Collapse, Transcript};
 
@@ -32,6 +32,7 @@ pub struct OneShot {
     state: FeedState,
     printer: Printer,
     refused: usize,
+    folders: Vec<String>,
 }
 
 impl OneShot {
@@ -46,7 +47,12 @@ impl OneShot {
         let mut state = FeedState::default();
         state.word = word.to_string();
         let log = Transcript::new(Collapse::Looks);
-        OneShot { prompt, mode, model, effort, opening, log, state, printer: Printer::default(), refused: 0 }
+        OneShot { prompt, mode, model, effort, opening, log, state, printer: Printer::default(), refused: 0, folders: Vec::new() }
+    }
+
+    /// More folders the agent may work in, for the one message; call it before the conversation is open.
+    pub fn add_folders(&mut self, folders: Vec<String>) {
+        self.folders = folders;
     }
 
     /// Act on one line from the engine; rows that are final are written to `out`.
@@ -65,7 +71,9 @@ impl OneShot {
 
     fn send(&mut self, link: &mut dyn Link, result: &Value) {
         let thread = result["thread"]["id"].as_str().unwrap_or_default();
-        link.request("turn/start", turn_start(thread, &self.prompt, self.mode, &self.model, self.effort.as_deref()));
+        let mut params = turn_start(thread, &self.prompt, self.mode, &self.model, self.effort.as_deref());
+        add_folders(&mut params, &self.folders, true);
+        link.request("turn/start", params);
     }
 
     fn refuse(&mut self, link: &mut dyn Link, id: &Value, method: &str) {

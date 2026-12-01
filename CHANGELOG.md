@@ -7,6 +7,10 @@ shows them again.
 ## Unreleased
 
 - Go back to an earlier message: `esc` twice on an empty input, or `/rewind`. Choose the conversation, the code, or both.
+- `/rename <name>` names the conversation; `/resume` and `/status` show the name.
+- `/fork` goes on in a copy of the conversation; the original stays and can be resumed.
+- `/review` asks the agent to review the uncommitted changes; `/review <what>` names what to review.
+- `/add-dir <folder>` and `--add-dir <folder>` let the agent also work in another folder.
 
 ## 0.7.1
 

@@ -62,6 +62,8 @@ pub struct Flags {
     pub version: bool,
     /// `triton-code update`: install a newer version, if there is one.
     pub update: bool,
+    /// More folders the agent may write in, as typed; `--add-dir` can be given more than once.
+    pub add_dirs: Vec<String>,
 }
 
 /// Set a flag that takes no value; false when `token` is not one.
@@ -85,6 +87,7 @@ fn set_value(flags: &mut Flags, token: &str, value: String) -> Result<(), Fault>
         "--model" => flags.model = Some(value),
         "--resume" => flags.resume = Some(value),
         "-p" | "--print" => flags.print = Some(value),
+        "--add-dir" => flags.add_dirs.push(value),
         _ => return Err(Fault::Usage(format!("Unknown flag: {token}"))),
     }
     Ok(())
@@ -108,7 +111,7 @@ pub fn parse_args(argv: &[&str]) -> Result<Flags, Fault> {
 }
 
 fn takes_value(token: &str) -> bool {
-    matches!(token, "-C" | "--cwd" | "--mode" | "--model" | "--resume" | "-p" | "--print")
+    matches!(token, "-C" | "--cwd" | "--mode" | "--model" | "--resume" | "-p" | "--print" | "--add-dir")
 }
 
 fn parse_mode(value: &str) -> Result<Mode, Fault> {
@@ -121,6 +124,7 @@ pub fn usage_text() -> String {
     [
         "Usage: triton-code [options]",
         "  -C, --cwd <dir>     work in <dir>",
+        "  --add-dir <dir>     let the agent also work in <dir>; give it again for more",
         "  --mode <mode>       supervised | edits | auto | full | plan",
         "  --model <name>      gateway model (default: api-deepseek-4.1-flash)",
         "  --resume <id>       resume a session",

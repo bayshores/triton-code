@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::{Sent, Session, Skill};
 use crate::args::Mode;
 use crate::feed::feed;
-use crate::protocol::{Incoming, Link, engine_version};
+use crate::protocol::{FOLDERS_NOTE, Incoming, Link, engine_version};
 use crate::report::engine_note;
 
 fn text<'a>(value: &'a Value, name: &str) -> &'a str {
@@ -78,6 +78,8 @@ impl Session {
             }
             Sent::Skills => self.skills = skills_from(result),
             Sent::Rewind { index, code } => self.reverted(link, index, code),
+            Sent::Named(name) => self.name_taken(name),
+            Sent::Fork { from } => self.forked(link, &from, result),
             Sent::Extend(_) | Sent::Helper { .. } | Sent::Mate { .. } | Sent::Turn { .. } | Sent::Team(_) | Sent::Reports | Sent::Other(_) => {}
         }
     }
@@ -107,6 +109,11 @@ impl Session {
                 self.fail("Going back", reason);
                 self.release(link);
             }
+            Sent::Named(_) => self.fail("Naming the conversation", reason),
+            Sent::Fork { .. } => {
+                self.fail("Forking the conversation", reason);
+                self.release(link);
+            }
             Sent::Other(what) => self.request_failed(link, what, reason),
         }
     }
@@ -123,6 +130,7 @@ impl Session {
     /// A conversation is open. An earlier one is shown again first.
     fn opened(&mut self, link: &mut dyn Link, result: &Value, resumed: bool) {
         self.thread = result["thread"]["id"].as_str().map(str::to_string);
+        self.threads.name = result["thread"]["name"].as_str().filter(|name| !name.is_empty()).map(str::to_string);
         if resumed {
             self.replay(&result["thread"]["turns"]);
             self.note("Conversation resumed.");
@@ -138,7 +146,8 @@ impl Session {
                     feed("item/completed", &serde_json::json!({ "item": item }), &mut self.log, &mut self.feed);
                     continue;
                 }
-                let said: Vec<&str> = item["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect();
+                let typed = |part: &&str| !part.starts_with(FOLDERS_NOTE);
+                let said: Vec<&str> = item["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).filter(typed).collect();
                 self.log.user(&said.join("\n"));
                 self.log.points.open_unknown(text(turn, "id"), &said.join("\n"), self.log.entries.len() - 1);
             }
@@ -147,15 +156,16 @@ impl Session {
     }
 
     fn threads_listed(&mut self, result: &Value) {
-        let row = |thread: &Value| (text(thread, "id").to_string(), text(thread, "preview").to_string());
-        self.listed = result["data"].as_array().into_iter().flatten().map(row).collect();
-        if self.listed.is_empty() {
+        let shown = |thread: &Value| if text(thread, "name").is_empty() { text(thread, "preview") } else { text(thread, "name") }.to_string();
+        let row = |thread: &Value| (text(thread, "id").to_string(), shown(thread));
+        self.threads.listed = result["data"].as_array().into_iter().flatten().map(row).collect();
+        if self.threads.listed.is_empty() {
             return self.say("No conversations saved for this folder yet.");
         }
         let line = |(index, (id, preview)): (usize, &(String, String))| {
             format!("{}. {}  ({id})", index + 1, crate::paths::clip_end(preview.lines().next().unwrap_or_default(), 32))
         };
-        let rows: Vec<String> = self.listed.iter().enumerate().map(line).collect();
+        let rows: Vec<String> = self.threads.listed.iter().enumerate().map(line).collect();
         self.say(&format!("{}\nRun: /resume <number>", rows.join("\n")));
     }
 
@@ -186,6 +196,7 @@ impl Session {
             "mcpServer/startupStatus/updated" if params["status"] == "failed" => self.server_failed(params),
             "mcpServer/oauthLogin/completed" => self.login_ended(link, params),
             "hook/completed" => self.hook_ended(params),
+            "thread/name/updated" => self.name_noticed(params),
             _ => {}
         }
     }

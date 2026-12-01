@@ -17,7 +17,7 @@ fn read(path: &str) -> String {
 /// The files of the folders that are kept in git, as (path, text); files that are not text are left out.
 fn tracked() -> Vec<(String, String)> {
     let kept = |path: &String| ["src/", "tests/", "npm/bin/", ".github/"].iter().any(|folder| path.starts_with(folder)) || !path.contains('/');
-    let files = list_files(Path::new(ROOT), 5_000).into_iter().filter(kept).filter(|path| !path.starts_with("npm/out"));
+    let files = list_files(Path::new(ROOT), 5_000).into_iter().filter(kept).filter(|path| !path.starts_with("npm/out") && path != ".git");
     files.filter_map(|path| std::fs::read_to_string(Path::new(ROOT).join(&path)).ok().map(|text| (path, text))).collect()
 }
 

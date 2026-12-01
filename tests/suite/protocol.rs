@@ -2,7 +2,7 @@
 
 use serde_json::json;
 use triton_code::args::Mode;
-use triton_code::protocol::{Incoming, engine_version, parse_incoming, refusal, reply_line, request_line, thread_start, turn_start};
+use triton_code::protocol::{FOLDERS_NOTE, Incoming, add_folders, engine_version, parse_incoming, refusal, reply_line, request_line, thread_start, turn_start};
 
 #[test]
 fn a_line_with_a_method_and_an_id_is_the_engine_asking() {
@@ -81,4 +81,27 @@ fn the_engine_s_version_is_read_from_its_first_answer() {
     assert_eq!(engine_version(&greeting), Some("0.169.0".to_string()));
     assert_eq!(engine_version(&json!({ "userAgent": "odd" })), None);
     assert_eq!(engine_version(&json!({ "thread": { "id": "t1" } })), None);
+}
+
+#[test]
+fn more_folders_are_writable_in_the_workspace_sandbox_and_told_to_the_model_when_asked() {
+    let folders = ["/docs".to_string(), "/data".to_string()];
+    let mut edits = turn_start("t1", "hello", Mode::Edits, "api-glm-5.3", None);
+    add_folders(&mut edits, &folders, true);
+    assert_eq!(edits["sandboxPolicy"]["writableRoots"], json!(["/docs", "/data"]));
+    let told = format!("{FOLDERS_NOTE} /docs, /data");
+    assert_eq!(edits["input"][1], json!({ "type": "text", "text": told, "text_elements": [] }));
+    let mut later = turn_start("t1", "again", Mode::Edits, "api-glm-5.3", None);
+    add_folders(&mut later, &folders, false);
+    assert_eq!((later["sandboxPolicy"]["writableRoots"].clone(), later["input"].as_array().map(Vec::len)), (json!(["/docs", "/data"]), Some(1)));
+    // Full mode is fenced by nothing, and a read-only sandbox has no writable folders.
+    for mode in [Mode::Full, Mode::Supervised] {
+        let mut params = turn_start("t1", "hi", mode, "api-glm-5.3", None);
+        let before = params["sandboxPolicy"].clone();
+        add_folders(&mut params, &folders, false);
+        assert_eq!(params["sandboxPolicy"], before);
+    }
+    let mut none = turn_start("t1", "hi", Mode::Edits, "api-glm-5.3", None);
+    add_folders(&mut none, &[], true);
+    assert_eq!(none["input"].as_array().map(Vec::len), Some(1));
 }

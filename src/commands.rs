@@ -39,7 +39,7 @@ pub struct MenuItem {
 /// A command as listed: its name, what may follow it, and what it does.
 type Entry = (&'static str, &'static str, &'static str);
 
-const ENTRIES: [Entry; 29] = [
+const ENTRIES: [Entry; 33] = [
     ("help", "", "Show the commands and the keys"),
     ("model", "[name]", "Show or switch the model"),
     ("effort", "[level]", "Show or set how long the model thinks: low | high | default"),
@@ -55,6 +55,9 @@ const ENTRIES: [Entry; 29] = [
     ("tell", "<name> <message>", "Write to a helper or a teammate"),
     ("resume", "[n]", "List saved conversations, or resume one"),
     ("rewind", "", "Go back to an earlier message: the conversation, the code, or both"),
+    ("rename", "[name]", "Give this conversation a name, shown by /resume"),
+    ("fork", "", "Go on in a copy of this conversation; the original stays as it was"),
+    ("review", "[what]", "Ask the agent to review the uncommitted changes, or what you name"),
     ("compact", "", "Summarize the conversation to free up room"),
     ("status", "", "Show the model, the mode, the gateway and the folders"),
     ("usage", "", "Show the tokens used and how full the conversation is"),
@@ -63,6 +66,7 @@ const ENTRIES: [Entry; 29] = [
     ("memory", "", "List the AGENTS.md files the agent reads"),
     ("permissions", "", "Show what the mode asks about"),
     ("init", "", "Ask the agent to write an AGENTS.md for this project"),
+    ("add-dir", "[folder]", "Let the agent also work in another folder, or list the ones added"),
     ("copy", "", "Copy the last answer to the clipboard"),
     ("export", "[file]", "Save the conversation as a text file"),
     ("terminal-setup", "", "Make Shift+Return start a new line in this terminal"),

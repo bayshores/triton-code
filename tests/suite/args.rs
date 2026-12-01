@@ -53,3 +53,11 @@ fn update_is_a_command_the_help_names() {
     assert!(!parse_args(&[]).unwrap().update);
     assert!(usage_text().contains("update              install a newer version"));
 }
+
+#[test]
+fn add_dir_can_be_given_more_than_once_and_the_help_names_it() {
+    let flags = parse_args(&["--add-dir", "../docs", "--add-dir", "/data"]).expect("flags");
+    assert_eq!(flags.add_dirs, ["../docs", "/data"]);
+    assert!(matches!(parse_args(&["--add-dir"]), Err(Fault::Usage(_))));
+    assert!(usage_text().contains("--add-dir <dir>"));
+}

@@ -81,6 +81,7 @@ Other ways to start:
 | `triton-code --mode <mode>` | start in a mode (see below) |
 | `triton-code --model <name>` | use another gateway model (default `api-deepseek-4.1-flash`) |
 | `triton-code --plain` | plain lines, no live interface (also used when input is piped) |
+| `triton-code --add-dir <dir>` | let the agent also work in `<dir>`; give it again for more folders |
 
 ## Modes
 
@@ -129,6 +130,20 @@ Pick one, then pick what goes back to just before it:
 Only the agent's own file edits are put back. What a shell command changed, and
 edits made outside Triton Code, stay. In a resumed conversation the turns from
 before the resume go back without their files.
+
+## Conversations
+
+| You type | What happens |
+| --- | --- |
+| `/rename <name>` | give this conversation a name; `/resume` lists it by that name, and `/status` shows it |
+| `/fork` | go on in a copy of this conversation; the original stays as it was, and `/resume <id>` goes back to it |
+| `/review` | the agent reviews the uncommitted changes and lists what it found, most important first |
+| `/review <what>` | the agent reviews what you name, for example `/review the parser, for typos` |
+| `/add-dir <folder>` | let the agent also work in another folder, from the next message on; `/add-dir` lists them |
+
+`/fork` and `/review` work between turns; `esc` stops a review like a turn. An
+added folder can be written without a question in the `edits` and `auto` modes;
+in `supervised` mode a change there asks first, like any change.
 
 ## Questions
 
