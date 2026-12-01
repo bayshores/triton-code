@@ -4,6 +4,10 @@ Each version's section becomes its release notes on GitHub. Triton Code shows
 the `- ` lines once, on the first start of that version, and `/release-notes`
 shows them again.
 
+## 0.7.1
+
+- On Windows, an image file dragged into the terminal is now attached as a picture: the backslashes in its path are kept.
+
 ## 0.7.0
 
 - Triton Code updates itself: at each start it looks for a newer version and, when installed with npm, installs it in the background.
