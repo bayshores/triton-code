@@ -1,6 +1,6 @@
 //! The status line: a command of the user's whose output is shown under the input.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::json;
 use triton_code::statusline::{StatusFacts, StatusLine, first_line, run_status_line, status_command, status_input};
@@ -70,7 +70,7 @@ fn it_reads_the_facts_and_keeps_colors_and_a_failure_or_a_slow_command_shows_not
     let colored = run_status_line(r"printf '\033[32mok\033[0m\nmore'", &cwd, "{}", Duration::from_secs(5));
     assert_eq!(colored.as_deref(), Some("\u{1b}[32mok\u{1b}[0m"));
     assert_eq!(run_status_line("echo no; exit 3", &cwd, "{}", Duration::from_secs(5)), None);
-    let started = Instant::now();
+    let started = std::time::Instant::now();
     assert_eq!(run_status_line("sleep 5; echo late", &cwd, "{}", Duration::from_millis(300)), None);
     assert!(started.elapsed() < Duration::from_secs(3), "the slow command is not waited for");
 }

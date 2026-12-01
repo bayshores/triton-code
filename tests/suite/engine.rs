@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use triton_code::args::Mode;
 use triton_code::config::Config;
-use triton_code::engine::{Engine, engine_home, engine_program, launch_args, logout_args, npm_entry};
+use triton_code::engine::{engine_home, engine_program, launch_args, logout_args, npm_entry};
 use triton_code::env::Env;
 
 fn config() -> Config {
@@ -72,7 +72,7 @@ fn leaving_closes_the_engine_s_input_first_so_it_can_end_what_it_runs() {
     let script = home.join("engine.sh");
     std::fs::write(&script, format!("cat > /dev/null\necho closed > '{}'\n", marker.display())).unwrap();
     let env = Env::of(&[("TRITON_CODEX_BIN", "sh"), ("TRITON_CODEX_ENTRY", &script.to_string_lossy())]);
-    let engine = Engine::start(&Config { home: home.clone(), ..config() }, &env, |_| {}).expect("started");
+    let engine = triton_code::engine::Engine::start(&Config { home: home.clone(), ..config() }, &env, |_| {}).expect("started");
     drop(engine);
     assert!(marker.exists(), "the engine saw its input close and ended by itself");
 }
