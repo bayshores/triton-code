@@ -11,6 +11,9 @@ shows them again.
 - `/fork` goes on in a copy of the conversation; the original stays and can be resumed.
 - `/review` asks the agent to review the uncommitted changes; `/review <what>` names what to review.
 - `/add-dir <folder>` and `--add-dir <folder>` let the agent also work in another folder.
+- `ctrl+r` searches what you sent before; `enter` puts the match in the input to change.
+- `ctrl+g` opens the message in your own text editor (`$VISUAL`, `$EDITOR` or `vi`); its text comes back to the input.
+- `/vim` turns vim keys for the input on or off, and the choice is kept for the next start.
 
 ## 0.7.1
 

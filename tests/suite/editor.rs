@@ -122,3 +122,11 @@ fn ctrl_v_asks_for_the_clipboard_picture_and_backspace_takes_a_whole_tag() {
     press(&mut editor, Press::Backspace);
     assert_eq!(editor.text(), "see");
 }
+
+#[test]
+fn ctrl_r_asks_for_a_search_and_ctrl_g_for_the_editor_and_neither_changes_the_text() {
+    let mut editor = typed("hi");
+    assert_eq!(editor.apply_key(Key::ctrl('r')), Edit::Search);
+    assert_eq!(editor.apply_key(Key::ctrl('g')), Edit::Outside);
+    assert_eq!(editor.text(), "hi");
+}

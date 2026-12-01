@@ -103,6 +103,9 @@ switches to full.
 | `/` | list the commands (`/help` shows all of them) |
 | `$` | list the installed skills |
 | `@` | name a file; `tab` fills it in |
+| `↑` `↓` | walk through what you sent before |
+| `ctrl+r` | search what you sent before: type to narrow it, `ctrl+r` again for an older match, `enter` or `tab` puts it in the input, `esc` leaves |
+| `ctrl+g` | write the message in your own text editor (`$VISUAL`, else `$EDITOR`, else `vi`; `notepad` on Windows). Save and close it to come back |
 | `!` | run a shell command yourself; the agent sees the output |
 | `\` then `enter` | new line |
 | `↓` then `enter`, or click a name | open a helper's or teammate's chat; see [Talking to an agent](#talking-to-an-agent) |
@@ -116,6 +119,19 @@ switches to full.
 
 The interface takes the whole screen. `/tui default` keeps the conversation in
 the terminal's own scrollback instead; `/tui fullscreen` switches back.
+
+### Vim keys
+
+`/vim` turns vim keys for the input on, and `/vim` again turns them off. The
+choice is saved in `triton.json` (`"editorMode": "vim"`). The row under the
+input then shows `INSERT` or `NORMAL`.
+
+- In insert mode you type as usual; `esc` goes to normal mode.
+- In normal mode: `h` `l` `0` `$` `w` `b` `e` move, `j` `k` walk through what
+  you sent before, `x` `dd` `dw` `D` delete, `cc` `cw` `C` change, `i` `a` `I` `A`
+  `o` `O` start typing, `u` takes back the last change, and `enter` sends.
+- In normal mode `esc` does what it always does: it stops a turn, and twice
+  clears the input or goes back to an earlier message.
 
 ## Going back
 

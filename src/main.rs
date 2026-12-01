@@ -1,7 +1,7 @@
 //! The `triton-code` command.
 
 use std::io::{IsTerminal, Write};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
@@ -22,6 +22,7 @@ use triton_code::keys::{editor_key, mouse_event, set_enhanced_keys};
 use triton_code::look::NOTICE;
 use triton_code::models::fetch_models;
 use triton_code::oneshot::{OneShot, Step};
+use triton_code::outside::edit_outside;
 use triton_code::paths::{home_dir, plain_path, real_folder};
 use triton_code::plain::Plain;
 use triton_code::protocol::Incoming;
@@ -289,19 +290,44 @@ struct RawTerminal {
     mouse: bool,
     /// The terminal was asked to tell Shift+Return from Return, and must be told to stop.
     keyboard: bool,
+    /// The terminal is taken; false while another program has it.
+    held: bool,
 }
 
 impl RawTerminal {
     fn enter() -> Result<RawTerminal, Fault> {
+        let mut raw = RawTerminal { mouse: false, keyboard: false, held: false };
+        raw.take()?;
+        Ok(raw)
+    }
+
+    /// Take the terminal: raw keys, whole pastes, and Shift+Return told apart where the terminal can.
+    fn take(&mut self) -> Result<(), Fault> {
         let failed = |error: std::io::Error| Fault::Config(format!("Cannot take over the terminal: {error}. Try --plain."));
         enable_raw_mode().map_err(failed)?;
         // An old Windows console has no whole-paste mode; a paste then arrives as typed keys.
         let _ = crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
         // Terminals that know the enhanced key codes then report Shift+Return as itself.
-        let keyboard = supports_keyboard_enhancement().unwrap_or(false)
+        self.keyboard = supports_keyboard_enhancement().unwrap_or(false)
             && crossterm::execute!(std::io::stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)).is_ok();
-        set_enhanced_keys(keyboard);
-        Ok(RawTerminal { mouse: false, keyboard })
+        set_enhanced_keys(self.keyboard);
+        self.held = true;
+        Ok(())
+    }
+
+    /// Give the terminal back as it was; nothing when it is not taken.
+    fn release(&mut self) {
+        if !std::mem::replace(&mut self.held, false) {
+            return;
+        }
+        self.mouse(false);
+        // Mouse reports are turned off here as well, so a crash does not leave them on.
+        print!("\u{1b}[?1006l\u{1b}[?1002l\u{1b}[?1000l");
+        if self.keyboard {
+            let _ = crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
+        }
+        let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
+        let _ = disable_raw_mode();
     }
 
     /// Write a frame, and say whether the mouse is wanted after it.
@@ -333,26 +359,56 @@ fn prepare_console() {}
 
 impl Drop for RawTerminal {
     fn drop(&mut self) {
-        self.mouse(false);
-        // Mouse reports are turned off here as well, so a crash does not leave them on.
-        print!("\u{1b}[?1006l\u{1b}[?1002l\u{1b}[?1000l");
-        if self.keyboard {
-            let _ = crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
-        }
-        let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
-        let _ = disable_raw_mode();
+        self.release();
     }
 }
 
-/// Read keys on their own thread.
-fn read_terminal(sender: mpsc::Sender<Event>) {
+/// How long the key reader waits for a key before it lets go of the terminal for a moment.
+const READ_WAIT: Duration = Duration::from_millis(50);
+
+/// Read keys on their own thread. The reader holds the gate it returns while it reads, so
+/// whoever holds the gate instead (the editor of Ctrl+G) gets the keys.
+fn read_terminal(sender: mpsc::Sender<Event>) -> Arc<Mutex<()>> {
+    let gate = Arc::new(Mutex::new(()));
+    let reader_gate = Arc::clone(&gate);
     std::thread::spawn(move || {
-        while let Ok(event) = crossterm::event::read() {
-            if sender.send(Event::Terminal(event)).is_err() {
-                return;
+        loop {
+            let read = {
+                let _reading = reader_gate.lock();
+                match crossterm::event::poll(READ_WAIT) {
+                    Ok(true) => crossterm::event::read().map(Some),
+                    Ok(false) => Ok(None),
+                    Err(error) => Err(error),
+                }
+            };
+            match read {
+                Ok(Some(event)) => {
+                    if sender.send(Event::Terminal(event)).is_err() {
+                        return;
+                    }
+                }
+                // A short pause, so a thread waiting for the gate gets it.
+                Ok(None) => std::thread::sleep(Duration::from_millis(1)),
+                Err(_) => return,
             }
         }
     });
+    gate
+}
+
+/// Ctrl+G: hand the terminal to the person's own editor and wait for it, then take
+/// the terminal back and put what was written in the input.
+fn write_outside(place: &Place, tui: &mut Tui, session: &mut Session, raw: &mut RawTerminal, gate: &Mutex<()>) {
+    let Some(text) = tui.take_outside() else { return };
+    let _keys_wait = gate.lock();
+    raw.show(&tui.suspend(), false);
+    raw.release();
+    let outcome = edit_outside(&place.config.home, &text, place.env, cfg!(windows));
+    if let Err(fault) = raw.take() {
+        session.log.note(fault.message(), None, false);
+    }
+    tui.resume();
+    tui.outside_done(outcome, session);
 }
 
 /// How often the working row moves.
@@ -365,7 +421,7 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
     let (sender, inbox) = mpsc::channel();
     let mut engine = place.engine(&sender)?;
     let mut raw = RawTerminal::enter()?;
-    read_terminal(sender.clone());
+    let gate = read_terminal(sender.clone());
     let mut out = std::io::stdout();
     let mut session = place.session(true);
     let (mut tui, mut ticked) = (Tui::new(&place.config.home, place.cwd, place.view(), raw.keyboard), Instant::now());
@@ -382,6 +438,7 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
             (_, ticked) = (tui.tick(), Instant::now());
         }
         follow(place, &mut tui, &mut session);
+        write_outside(place, &mut tui, &mut session, &mut raw, &gate);
         let farewell = place.carry_out(&mut session, &sender, &mut out);
         let text = if farewell.is_some() { tui.close(&session, &place.ctx()) } else { tui.draw(&session, &place.ctx(), terminal_size().1) };
         raw.show(&text, farewell.is_none() && tui.owns_screen());

@@ -43,6 +43,8 @@ pub const BASE: DockState = DockState {
     bar: Bar { agents: &[], shown: None, focus: None },
     talk: None,
     update: None,
+    vim: "",
+    search: None,
 };
 
 fn chars(text: &str) -> Vec<char> {
@@ -140,7 +142,7 @@ fn a_long_list_shows_a_window_that_follows_the_chosen_row() {
     let line = chars("/");
     let top = dock(&typed(&line));
     assert_eq!(top.list.map(|list| (list.start, list.count)), Some((0, 6)));
-    assert_eq!(top.lines[7], "    27 more · ↑↓ to move, or keep typing");
+    assert_eq!(top.lines[7], "    28 more · ↑↓ to move, or keep typing");
     let down = dock(&DockState { menu: 21, ..typed(&line) });
     assert_eq!(down.list.map(|list| (list.start, list.count)), Some((16, 6)));
     assert!(down.lines[6].starts_with("  ▸ /config"));
@@ -158,11 +160,27 @@ fn files_for_a_mention_are_listed_with_a_long_path_keeping_its_end() {
 #[test]
 fn the_key_list_takes_the_place_of_the_bottom_rows() {
     let made = dock(&DockState { help: true, ..BASE });
-    assert_eq!(made.lines.len(), 4 + 15);
+    assert_eq!(made.lines.len(), 4 + 17);
     assert_eq!(made.lines[4], "  /          commands");
     let wide = build_dock(&DockState { help: true, ..BASE }, &Ctx { width: 100, ..CTX });
     assert_eq!(wide.lines[4], "  /          commands           $          skills             @          mention a file");
-    assert_eq!(wide.lines.len(), 4 + 5);
+    assert_eq!(wide.lines.len(), 4 + 6);
+    assert!(made.lines.iter().any(|row| row.trim_end() == "  ctrl+r     search earlier inputs"));
+    assert!(made.lines.iter().any(|row| row.trim_end() == "  ctrl+g     write in your editor"));
+}
+
+#[test]
+fn with_vim_keys_the_mode_row_starts_with_the_vim_mode() {
+    let made = dock(&DockState { vim: "NORMAL", ..BASE });
+    assert_eq!(made.lines.last().map(String::as_str), Some("  NORMAL · auto · shift+tab switches · / commands · ? keys"));
+}
+
+#[test]
+fn a_search_shows_its_words_on_the_mode_row() {
+    let found = dock(&DockState { search: Some(("fix", true)), ..BASE });
+    assert_eq!(found.lines.last().map(String::as_str), Some("  search earlier: fix · ctrl+r older · enter takes it"));
+    let none = dock(&DockState { search: Some(("zz", false)), ..BASE });
+    assert_eq!(none.lines.last().map(String::as_str), Some("  search earlier: zz · nothing found · esc leaves"));
 }
 
 #[test]

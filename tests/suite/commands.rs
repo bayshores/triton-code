@@ -40,6 +40,9 @@ fn help_lists_each_command_with_its_hint_then_the_keys() {
     assert!(help.contains("\n/mcp             list, add or remove MCP servers: more tools for the agent\n/plugins         list, install or remove plugins"));
     assert!(help.contains("↓ then enter     open a helper's or teammate's chat; esc goes back"), "{help}");
     assert!(help.ends_with("drag             select text and copy it (full screen)"));
+    assert!(help.contains("\n/vim             switch vim keys for the input on or off\n"), "{help}");
+    assert!(help.contains("\nctrl+r           search earlier inputs; ctrl+r again goes older, enter takes it"));
+    assert!(help.contains("\nctrl+g           write the message in your own editor ($VISUAL, $EDITOR or vi)"));
 }
 
 #[test]
