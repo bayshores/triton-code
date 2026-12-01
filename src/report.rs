@@ -41,6 +41,8 @@ pub struct Status<'a> {
     pub name: Option<&'a str>,
     /// More folders the agent may work in (/add-dir).
     pub folders: &'a [String],
+    /// The running version, what the last look for a newer one found, and how updates come; empty for none.
+    pub update: &'a str,
 }
 
 /// The command that installs Triton Code with the engine it is tested with. The README gives the same one.
@@ -73,6 +75,9 @@ pub fn status_text(status: &Status) -> String {
         ("conversation", status.thread.unwrap_or("not started yet").to_string()),
         ("engine", engine_text(status.engine)),
     ];
+    if !status.update.is_empty() {
+        rows.push(("update", status.update.to_string()));
+    }
     if let Some(name) = status.name {
         rows.insert(6, ("name", name.to_string()));
     }

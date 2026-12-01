@@ -48,6 +48,7 @@ impl Session {
             "copy" => self.copy_command(None),
             "export" => self.export_command(None, &command.arg),
             "tui" => self.tui_command(&command.arg),
+            "update" => self.update_command(),
             "notify" | "statusline" => self.toggle_command(&command.name, &command.arg),
             "terminal-setup" => self.say(&setup_terminal(&Env::real(), enhanced_keys())),
             "quit" => self.quit(),
@@ -89,6 +90,7 @@ impl Session {
         let effort = levels::shown(&self.model, self.effort.as_deref());
         let text = match name {
             "status" => status_text(&Status {
+                update: &self.update_row(),
                 model: &self.model,
                 effort: &effort,
                 mode: self.mode.word(),

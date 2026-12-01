@@ -144,7 +144,7 @@ fn a_long_list_shows_a_window_that_follows_the_chosen_row() {
     let line = chars("/");
     let top = dock(&typed(&line));
     assert_eq!(top.list.map(|list| (list.start, list.count)), Some((0, 6)));
-    assert_eq!(top.lines[7], "    31 more · ↑↓ to move, or keep typing");
+    assert_eq!(top.lines[7], "    32 more · ↑↓ to move, or keep typing");
     let down = dock(&DockState { menu: 21, ..typed(&line) });
     assert_eq!(down.list.map(|list| (list.start, list.count)), Some((16, 6)));
     assert!(down.lines[6].starts_with("  ▸ /config"));

@@ -287,7 +287,9 @@ fn below_rows(state: &DockState, room: usize, ctx: &Ctx) -> Vec<String> {
 fn status_row(facts: &str, state: &DockState, room: usize, ctx: &Ctx) -> String {
     // The screen leaves the last column empty, so the line ends one before it.
     let room = room - 1;
-    let right = state.update.and_then(footer_text).filter(|(line, _)| text_width(line) + 4 <= room);
+    let spin = |(line, tone): (String, Tone)| (format!("{} {line}", WAVE_FRAMES[state.frame % WAVE_FRAMES.len()]), tone);
+    let moving = state.update.is_some_and(|found| matches!(found, Found::Checking | Found::Installing(_)));
+    let right = state.update.and_then(footer_text).map(|right| if moving { spin(right) } else { right }).filter(|(line, _)| text_width(line) + 4 <= room);
     let space = right.as_ref().map_or(room, |(line, _)| room - text_width(line) - 2);
     let left = if state.status_line.is_empty() {
         ctx.theme.paint(Tone::Grey, &clip_width(facts, space))

@@ -24,7 +24,7 @@ pub const RELEASES_PAGE: &str = "https://github.com/bayshores/triton-code/releas
 pub const DISABLE_NAME: &str = "TRITON_CODE_DISABLE_AUTOUPDATE";
 
 /// How long a check is trusted before the release page is asked again.
-const CHECK_EVERY_MS: u64 = 30 * 60 * 1_000;
+const CHECK_EVERY_MS: u64 = 10 * 60 * 1_000;
 
 /// How long an install may hold the lock before another window may take it.
 const LOCK_STALE_MS: u64 = 10 * 60 * 1_000;
@@ -51,6 +51,24 @@ pub enum Found {
     Available(String),
     /// A newer version is out and installing it failed.
     Failed(String),
+    /// The release page is being asked.
+    Checking,
+    /// A newer version is being installed.
+    Installing(String),
+    /// The release page could not be read.
+    Unreachable,
+}
+
+/// How to look for a newer version.
+pub struct Look<'a> {
+    /// Ask the release page even when it was asked a moment ago.
+    pub force: bool,
+    /// Asks the release page.
+    pub fetch: &'a dyn Fn() -> Option<Release>,
+    /// Installs a newer version; none when it is only told.
+    pub install: Option<Installer<'a>>,
+    /// Told each step while it runs: `Installing` before the install starts.
+    pub progress: &'a dyn Fn(Found),
 }
 
 /// Installs one version; says why when it could not.
@@ -154,10 +172,10 @@ pub fn saved_release(home: &Path) -> Option<Release> {
     Some(Release { version, notes })
 }
 
-/// The newest release: asked for when the last check is older than half an hour, else the saved one.
-fn newest_release(home: &Path, now: u64, fetch: &dyn Fn() -> Option<Release>) -> Option<Release> {
+/// The newest release: asked for when `force` or the last check is older than ten minutes, else the saved one.
+fn newest_release(home: &Path, now: u64, force: bool, fetch: &dyn Fn() -> Option<Release>) -> Option<Release> {
     let checked = read_state(home)["checked"].as_u64();
-    if checked.is_some_and(|checked| now.saturating_sub(checked) < CHECK_EVERY_MS) {
+    if !force && checked.is_some_and(|checked| now.saturating_sub(checked) < CHECK_EVERY_MS) {
         return saved_release(home);
     }
     let release = fetch()?;
@@ -168,15 +186,25 @@ fn newest_release(home: &Path, now: u64, fetch: &dyn Fn() -> Option<Release>) ->
 /// What the background check does: find the newest release, and install it when
 /// it is newer and `install` is given. `install` runs at most once per version.
 pub fn check(home: &Path, current: &str, now: u64, fetch: &dyn Fn() -> Option<Release>, install: Option<Installer>) -> Found {
-    let Some(release) = newest_release(home, now, fetch) else { return Found::Newest };
+    match look(home, current, now, &Look { force: false, fetch, install, progress: &|_| {} }) {
+        Found::Unreachable => Found::Newest,
+        found => found,
+    }
+}
+
+/// Find the newest release and install it when it is newer and `install` is given; the
+/// install runs at most once per version, and `progress` hears when it starts.
+pub fn look(home: &Path, current: &str, now: u64, look: &Look) -> Found {
+    let Some(release) = newest_release(home, now, look.force, look.fetch) else { return Found::Unreachable };
     let version = release.version;
     if !is_newer(&version, current) {
         return Found::Newest;
     }
-    let Some(install) = install else { return Found::Available(version) };
+    let Some(install) = look.install else { return Found::Available(version) };
     if read_state(home)["installed"].as_str() == Some(&version) {
         return Found::Installed(version);
     }
+    (look.progress)(Found::Installing(version.clone()));
     match install(&version) {
         Ok(()) => {
             write_state(home, &json!({ "installed": version }));
@@ -189,11 +217,60 @@ pub fn check(home: &Path, current: &str, now: u64, fetch: &dyn Fn() -> Option<Re
 /// The line at the right end of the row under the input, and its color; none when there is nothing to say.
 pub fn footer_text(found: &Found) -> Option<(String, Tone)> {
     match found {
-        Found::Newest => None,
+        Found::Newest | Found::Unreachable => None,
+        Found::Checking => Some(("checking for updates…".to_string(), Tone::Grey)),
+        Found::Installing(version) => Some((format!("installing {version}…"), Tone::Grey)),
         Found::Installed(version) => Some((format!("updated to {version} · restart to use it"), Tone::Ok)),
-        Found::Available(version) => Some((format!("{version} is out · triton-code update"), Tone::Grey)),
-        Found::Failed(_) => Some(("update failed · triton-code update".to_string(), Tone::Bad)),
+        Found::Available(version) => Some((format!("{version} is out · /update"), Tone::Grey)),
+        Found::Failed(_) => Some(("update failed · /update".to_string(), Tone::Bad)),
     }
+}
+
+/// What a check started by hand (/update) says of a step, in words; none for a step it does not tell.
+pub fn found_text(found: &Found, current: &str, install: Install, windows: bool) -> Option<String> {
+    let text = match found {
+        Found::Checking => return None,
+        Found::Newest => format!("{current} is the newest version."),
+        Found::Unreachable => format!("The release page could not be read. Check your network, or see {RELEASES_PAGE}"),
+        Found::Installing(version) => format!("{version} is out. Installing it…"),
+        Found::Installed(version) => format!("Updated {current} → {version}. Restart Triton Code to use it: /quit, then triton-code --continue."),
+        Found::Available(version) => available_text(version, install, windows),
+        Found::Failed(version) => {
+            format!("Installing {version} failed; what npm said is in update.log in Triton Code's home. Run it yourself:\n{}", install_command(version))
+        }
+    };
+    Some(text)
+}
+
+/// What to do for a newer version this copy does not install itself.
+fn available_text(version: &str, install: Install, windows: bool) -> String {
+    match (install, windows) {
+        (Install::Source, _) => format!("{version} is out. Built from source: git pull, then cargo build --release."),
+        (Install::Npm, true) => format!("{version} is out. Close Triton Code, then run:\n{}", install_command(version)),
+        (Install::Npm, false) => format!("{version} is out. Turn automatic updates on, or run:\n{}", install_command(version)),
+    }
+}
+
+/// The `update:` row of /status: the running version, what the last check found and when, and how updates come.
+pub fn update_status(home: &Path, current: &str, install: Install, auto: bool, now: u64) -> String {
+    let state = read_state(home);
+    let (newest, installed) = (state["version"].as_str().unwrap_or_default(), state["installed"].as_str().unwrap_or_default());
+    let when = state["checked"].as_u64().map(|checked| match now.saturating_sub(checked) / 60_000 {
+        0 => " (checked just now)".to_string(),
+        minutes => format!(" (checked {minutes} min ago)"),
+    });
+    let found = match &when {
+        None => "not checked yet".to_string(),
+        Some(_) if is_newer(installed, current) => format!("{installed} is installed, restart to use it"),
+        Some(_) if is_newer(newest, current) => format!("{newest} is out"),
+        Some(_) => "the newest".to_string(),
+    };
+    let how = match (install, auto) {
+        (Install::Source, _) => "built from source",
+        (Install::Npm, true) => "installs itself with npm",
+        (Install::Npm, false) => "automatic updates are off; /update installs",
+    };
+    format!("{current} · {found}{} · {how}", when.unwrap_or_default())
 }
 
 /// The notes to show at this start: the running version's, once. Later starts show none.
@@ -274,11 +351,10 @@ pub fn update_lines(current: &str, install: Install, windows: bool, latest: Opti
         lines.push(format!("{current} is the newest version."));
         return (lines, false);
     }
-    match (install, windows) {
-        (Install::Source, _) => lines.push(format!("{} is out. Built from source: git pull, then cargo build --release.", release.version)),
-        (Install::Npm, true) => lines.push(format!("{} is out. Close Triton Code, then run:\n{}", release.version, install_command(&release.version))),
-        (Install::Npm, false) => return (lines, true),
+    if install == Install::Npm && !windows {
+        return (lines, true);
     }
+    lines.push(available_text(&release.version, install, windows));
     (lines, false)
 }
 

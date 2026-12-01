@@ -24,6 +24,7 @@ fn status_lines_up_its_values() {
         engine: None,
         name: None,
         folders: &[],
+        update: "",
     };
     let text = status_text(&status);
     assert!(text.starts_with("model:        api-glm-5.3\neffort:       high\nmode:         auto\ngateway:      https://gateway/v1\n"), "{text}");
@@ -117,5 +118,7 @@ fn status_gives_the_name_and_the_more_folders_when_there_are_some() {
     assert!(text.contains("folder:       /work\nmore folders: /docs, /data\n"), "{text}");
     assert!(text.contains("name:         tide work\nconversation: "), "{text}");
     let plain = status_text(&base);
+    let updated = status_text(&Status { update: "0.8.0 · the newest · installs itself with npm", ..base.clone() });
+    assert!(updated.ends_with("\nupdate:       0.8.0 · the newest · installs itself with npm"), "{updated}");
     assert!(!plain.contains("name:") && !plain.contains("more folders:"), "{plain}");
 }

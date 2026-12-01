@@ -462,3 +462,16 @@ fn an_engine_that_is_not_the_tested_version_is_said_once_with_how_to_get_the_tes
     session.line(&mut link, "/status");
     assert!(said(&session).contains(&format!("engine:       Codex 0.200.1 (tested with {TESTED_ENGINE})")), "{}", said(&session));
 }
+
+#[test]
+fn update_asks_the_interface_to_look_now_and_says_each_step() {
+    let (mut session, mut link) = open("session-update", Mode::Supervised);
+    session.line(&mut link, "/update");
+    assert_eq!(session.effects, [Effect::Update]);
+    assert!(said(&session).contains("Checking for a newer version…"));
+    session.update_found(&triton_code::update::Found::Checking);
+    session.update_found(&triton_code::update::Found::Installing("9.0.0".to_string()));
+    assert!(said(&session).contains("9.0.0 is out. Installing it…"));
+    session.line(&mut link, "/status");
+    assert!(said(&session).contains(&format!("update:       {} · not checked yet", env!("CARGO_PKG_VERSION"))), "{}", said(&session));
+}

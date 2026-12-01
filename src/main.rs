@@ -1,6 +1,7 @@
 //! The `triton-code` command.
 
 use std::io::{IsTerminal, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -32,7 +33,9 @@ use triton_code::statusline::{StatusFacts, TIMEOUT as STATUS_TIMEOUT, run_status
 use triton_code::theme::{Theme, color_support};
 use triton_code::transcript::Collapse;
 use triton_code::tui::{Tui, View};
-use triton_code::update::{Found, Installer, check, fetch_release, footer_text, installs_itself, notes_to_show, npm_install, update_command};
+use triton_code::update::{
+    Found, Install, Installer, Look, fetch_release, footer_text, how_installed, installs_itself, look, notes_to_show, npm_install, update_command,
+};
 use triton_code::words::{own_words, pick_word};
 
 fn main() {
@@ -129,15 +132,30 @@ impl Place<'_> {
 
     /// Look for a newer version on another thread, and install it when this copy
     /// may update itself; what happened comes back as an event.
-    fn look_for_update(&self, sender: &mpsc::Sender<Event>) {
+    /// `by_hand` (/update) asks the release page even when it was asked a moment ago, and installs
+    /// with npm even when automatic updates are off. Each step is sent as it happens.
+    fn look_for_update(&self, sender: &mpsc::Sender<Event>, by_hand: bool) {
         let (home, sender) = (self.config.home.clone(), sender.clone());
-        let installs = installs_itself(self.env, &read_settings(&home), cfg!(windows));
+        let npm = how_installed(self.env) == Install::Npm && !cfg!(windows);
+        let installs = if by_hand { npm } else { installs_itself(self.env, &read_settings(&home), cfg!(windows)) };
+        LAST_LOOK.store(now_ms(), Ordering::Relaxed);
         std::thread::spawn(move || {
+            let tell = |found: Found| drop(sender.send(Event::Update(found, by_hand)));
+            tell(Found::Checking);
             let install = |version: &str| npm_install(&home, version, now_ms());
             let install: Option<Installer> = if installs { Some(&install) } else { None };
-            let found = check(&home, env!("CARGO_PKG_VERSION"), now_ms(), &fetch_release, install);
-            let _ = sender.send(Event::Update(found));
+            let look_now = Look { force: by_hand, fetch: &fetch_release, install, progress: &tell };
+            let found = look(&home, env!("CARGO_PKG_VERSION"), now_ms(), &look_now);
+            tell(if by_hand || found != Found::Unreachable { found } else { Found::Newest });
         });
+    }
+
+    /// The things that run now and then while the session is open: the status line, and an hourly look for a newer version.
+    fn now_and_then(&self, tui: &mut Tui, session: &Session, sender: &mpsc::Sender<Event>) {
+        self.status_line(tui, session, sender);
+        if !session.working() && now_ms().saturating_sub(LAST_LOOK.load(Ordering::Relaxed)) >= LOOK_AGAIN_MS {
+            self.look_for_update(sender, false);
+        }
     }
 
     /// Under the header, the running version's notes once; then look for a newer version.
@@ -145,7 +163,7 @@ impl Place<'_> {
         if let Some(notes) = notes_to_show(&self.config.home, env!("CARGO_PKG_VERSION")) {
             session.log.note(&notes, None, false);
         }
-        self.look_for_update(sender);
+        self.look_for_update(sender, false);
     }
 
     /// Run the engine's logout command on another thread; what it printed comes back as an event.
@@ -169,6 +187,7 @@ impl Place<'_> {
                     open_address(self.env, &address);
                 }
                 Effect::Logout(name) => self.log_out(sender, name),
+                Effect::Update => self.look_for_update(sender, true),
                 Effect::SetView(_) | Effect::Watch(_) | Effect::Fill(_) => {}
             }
         }
@@ -237,7 +256,8 @@ enum Event {
     /// The engine's logout command ended, for this MCP server.
     LoggedOut(String, Result<String, String>),
     /// The look for a newer version ended.
-    Update(Found),
+    /// A step of a look for a newer version, and whether it was asked for by hand.
+    Update(Found, bool),
     /// The status line command ended: the line it printed, or none.
     StatusLine(Option<String>),
 }
@@ -253,15 +273,19 @@ fn plain_event(event: Event, plain: &mut Plain, session: &mut Session, engine: &
         Event::InputEnd => return true,
         Event::Models(models) => session.models_listed(models),
         Event::LoggedOut(name, outcome) => session.logged_out(engine, &name, outcome),
-        Event::Update(found) => tell_update(session, &found),
+        Event::Update(found, by_hand) => tell_update(session, &found, by_hand),
         Event::Terminal(_) | Event::StatusLine(_) => {}
     }
     false
 }
 
 /// Plain lines: what the look for a newer version found, as a line of its own.
-fn tell_update(session: &mut Session, found: &Found) {
-    if let Some((text, tone)) = footer_text(found) {
+/// One asked for by hand (/update) says each step; one of its own only says how it ended.
+fn tell_update(session: &mut Session, found: &Found, by_hand: bool) {
+    if by_hand {
+        return session.update_found(found);
+    }
+    if let Some((text, tone)) = footer_text(found).filter(|_| !matches!(found, Found::Checking | Found::Installing(_))) {
         session.log.note(&text, Some(tone), false);
     }
 }
@@ -435,6 +459,10 @@ fn write_outside(place: &Place, tui: &mut Tui, session: &mut Session, raw: &mut 
 
 /// How often the working row moves.
 const TICK: Duration = Duration::from_millis(100);
+/// How long a running session waits before it looks for a newer version again.
+const LOOK_AGAIN_MS: u64 = 60 * 60 * 1_000;
+/// When the last look for a newer version started, in milliseconds.
+static LAST_LOOK: AtomicU64 = AtomicU64::new(0);
 /// How long the loop sleeps when nothing runs.
 const IDLE: Duration = Duration::from_millis(1_000);
 
@@ -455,7 +483,7 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
             session.log.now = now_ms();
             live_event(event, &mut tui, &mut session, &mut engine);
         }
-        place.status_line(&mut tui, &session, &sender);
+        place.now_and_then(&mut tui, &session, &sender);
         if ticked.elapsed() >= TICK {
             (_, ticked) = (tui.tick(), Instant::now());
         }
@@ -505,7 +533,12 @@ fn live_event(event: Event, tui: &mut Tui, session: &mut Session, engine: &mut E
         Event::Terminal(TermEvent::FocusLost) => tui.focus(false),
         Event::Models(models) => session.models_listed(models),
         Event::LoggedOut(name, outcome) => session.logged_out(engine, &name, outcome),
-        Event::Update(found) => tui.update = found,
+        Event::Update(found, by_hand) => {
+            if by_hand {
+                session.update_found(&found);
+            }
+            tui.update = found;
+        }
         Event::StatusLine(line) => tui.status.finished(line),
         Event::Line(_) | Event::InputEnd => {}
     }

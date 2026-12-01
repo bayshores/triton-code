@@ -4,6 +4,13 @@ Each version's section becomes its release notes on GitHub. Triton Code shows
 the `- ` lines once, on the first start of that version, and `/release-notes`
 shows them again.
 
+## Unreleased
+
+- `/update` looks for a newer version now and installs it, saying each step in the conversation.
+- The row under the input shows `checking for updates…` and `installing 0.8.1…` while they run.
+- `/status` has an `update:` row: the running version, what the last look found and when, and how updates come.
+- Triton Code looks for a newer version at most every ten minutes (was half an hour), and once an hour while it runs.
+
 ## 0.8.1
 
 - Some gateway models (such as GLM) cannot read a picture that the agent's picture tool shows them, and the conversation got stuck on an error. Triton Code now offers to go on in a copy without the picture, and keeps the picture tool off for that model (`"noToolPictures"` in `triton.json`).

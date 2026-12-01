@@ -20,6 +20,7 @@ mod rewinding;
 mod slash;
 mod team;
 mod toggles;
+mod updating;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -63,6 +64,8 @@ pub enum Effect {
     Watch(u64),
     /// Put this text in the input, to change and send again.
     Fill(String),
+    /// Look for a newer version now and install it when this copy can; each step comes back to `update_found`.
+    Update,
 }
 
 /// A skill the engine found.

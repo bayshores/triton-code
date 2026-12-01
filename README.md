@@ -27,12 +27,17 @@ tested with (`codex-cli 0.169.0`). A Codex you already have is not touched.
 ### Updates
 
 Installed this way, Triton Code keeps itself up to date. At each start it looks
-for a newer release (at most every half hour) and installs it in the background
-while you work. The row under the input then says
-`updated to 0.7.0 · restart to use it`; the next start runs the new version and
+for a newer release (at most every ten minutes, and once an hour while it runs)
+and installs it in the background while you work. The row under the input shows
+each step: `checking for updates…`, `installing 0.8.1…`, then
+`updated to 0.8.1 · restart to use it`. The next start runs the new version and
 shows what is new in it once. `/release-notes` shows that again.
 
-- `triton-code update` looks now and installs a newer version, if there is one.
+- `/update` looks now and installs a newer version, if there is one, and says each
+  step in the conversation. It installs even when automatic updates are off.
+- `/status` shows the running version, what the last look found and when, and how
+  updates come.
+- `triton-code update` does the same as `/update` from a shell.
 - To turn the background install off, set `TRITON_CODE_DISABLE_AUTOUPDATE=1` or
   put `"autoUpdates": false` in `~/.triton-code/triton.json`. Triton Code then
   only says when a newer version is out.
