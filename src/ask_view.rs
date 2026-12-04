@@ -102,14 +102,15 @@ fn tick(question: &Question, ticked: bool) -> &'static str {
 fn typed_rows(question: &Question, (index, chosen): (usize, bool), state: &DockState, room: usize, ctx: &Ctx) -> (Vec<String>, (usize, usize)) {
     let theme = &ctx.theme;
     let alone = question.choices.is_empty();
+    let digits = (index + 1).to_string().len();
     let number = if alone { String::new() } else { format!("{} ", theme.paint(Tone::Grey, &format!("{}.", index + 1))) };
     let mark = tick(question, !state.chars.is_empty());
-    let indent = if alone { 3 } else { 6 } + mark.len();
+    let indent = if alone { 3 } else { 5 + digits } + mark.len();
     let pointer = if chosen { theme.paint(Tone::Info, POINTER) } else { " ".to_string() };
     let lead = format!(" {pointer} {number}{mark}");
     if state.chars.is_empty() {
-        let hint = theme.paint(Tone::Grey, if alone { ONLY } else { OWN });
-        return (vec![format!("{lead}{hint}")], (0, indent));
+        let hint = clip_width(if alone { ONLY } else { OWN }, room.saturating_sub(indent));
+        return (vec![format!("{lead}{}", theme.paint(Tone::Grey, &hint))], (0, indent));
     }
     let hidden = |character: &char| if question.secret && *character != '\n' { DOT } else { *character };
     let shown: Vec<char> = state.chars.iter().map(hidden).collect();

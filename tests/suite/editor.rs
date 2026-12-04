@@ -130,3 +130,16 @@ fn ctrl_r_asks_for_a_search_and_ctrl_g_for_the_editor_and_neither_changes_the_te
     assert_eq!(editor.apply_key(Key::ctrl('g')), Edit::Outside);
     assert_eq!(editor.text(), "hi");
 }
+
+#[test]
+fn an_out_of_bounds_cursor_is_clamped_before_editing() {
+    let mut editor = Editor::default();
+    editor.put_draft((vec!['a', 'b'], 99));
+    assert_eq!(editor.cursor, 2);
+    editor.cursor = 50;
+    assert_eq!(editor.apply_key(Key::plain(Press::Char('c'))), Edit::None);
+    assert_eq!((editor.text(), editor.cursor), ("abc".to_string(), 3));
+    editor.cursor = 50;
+    editor.paste("d");
+    assert_eq!((editor.text(), editor.cursor), ("abcd".to_string(), 4));
+}

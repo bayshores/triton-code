@@ -7,6 +7,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// One file's pre-turn snapshot, and whether a completed change already settled it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Saved {
+    path: PathBuf,
+    content: Option<Vec<u8>>,
+    settled: bool,
+}
+
 /// One message the user sent, and the files its turn changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Checkpoint {
@@ -21,7 +29,7 @@ pub struct Checkpoint {
     /// A tool showed the model a picture in this turn.
     pub pictured: bool,
     /// Each file the turn changed, with its content before the change; `None` when it did not exist.
-    saved: Vec<(PathBuf, Option<Vec<u8>>)>,
+    saved: Vec<Saved>,
 }
 
 /// A file change as the engine reports it once it is done.
@@ -88,8 +96,8 @@ impl Checkpoints {
     /// The file `path` is about to change in the turn `turn`: keep what it holds now, the first time only.
     pub fn before(&mut self, turn: &str, path: &Path) {
         let Some(point) = self.list.iter_mut().find(|point| point.turn == turn) else { return };
-        if point.saved.iter().all(|(saved, _)| saved != path) {
-            point.saved.push((path.to_path_buf(), fs::read(path).ok()));
+        if point.saved.iter().all(|saved| saved.path != path) {
+            point.saved.push(Saved { path: path.to_path_buf(), content: fs::read(path).ok(), settled: false });
         }
     }
 
@@ -97,24 +105,36 @@ impl Checkpoints {
     /// already written equals the file now; it is replaced by what the change
     /// itself says the file held.
     pub fn settle(&mut self, turn: &str, change: &Change) {
+        self.settle_moved(turn, change, None);
+    }
+
+    /// The change to `path` is done, optionally moved to `moved_to`. A late copy
+    /// (taken after the write) is replaced once from what the change says the file held.
+    pub fn settle_moved(&mut self, turn: &str, change: &Change, moved_to: Option<&Path>) {
         let Some(point) = self.list.iter_mut().find(|point| point.turn == turn) else { return };
         let now = fs::read(&change.path).ok();
-        let late = match point.saved.iter().position(|(saved, _)| *saved == change.path) {
-            Some(at) if point.saved[at].1 == now => at,
-            Some(_) => return,
+        let at = match point.saved.iter().position(|saved| saved.path == change.path) {
+            Some(at) if point.saved[at].settled => return,
+            Some(at) if point.saved[at].content == now => at,
+            Some(at) => {
+                point.saved[at].settled = true;
+                return;
+            }
             None => {
-                point.saved.push((change.path.clone(), now.clone()));
+                point.saved.push(Saved { path: change.path.clone(), content: now.clone(), settled: false });
                 point.saved.len() - 1
             }
         };
-        if let Some(before) = earlier(change, now.as_deref()) {
-            point.saved[late].1 = before;
+        let after = now.or_else(|| moved_to.and_then(|dest| fs::read(dest).ok()));
+        if let Some(before) = earlier(change, after.as_deref(), moved_to.is_some()) {
+            point.saved[at].content = before;
         }
+        point.saved[at].settled = true;
     }
 
     /// How many files going back to the checkpoint at `index` would put back.
     pub fn files_from(&self, index: usize) -> usize {
-        let mut paths: Vec<&PathBuf> = self.list.iter().skip(index).flat_map(|point| point.saved.iter().map(|(path, _)| path)).collect();
+        let mut paths: Vec<&PathBuf> = self.list.iter().skip(index).flat_map(|point| point.saved.iter().map(|saved| &saved.path)).collect();
         paths.sort();
         paths.dedup();
         paths.len()
@@ -124,9 +144,9 @@ impl Checkpoints {
     /// that turn. Gives how many files were put back, or the ones that could not be.
     pub fn restore(&self, index: usize) -> Result<usize, String> {
         let mut failed = Vec::new();
-        for (path, content) in self.list.iter().skip(index).rev().flat_map(|point| point.saved.iter()) {
-            if let Err(error) = put_back(path, content.as_deref()) {
-                failed.push(format!("{}: {error}", path.display()));
+        for saved in self.list.iter().skip(index).rev().flat_map(|point| point.saved.iter()) {
+            if let Err(error) = put_back(&saved.path, saved.content.as_deref()) {
+                failed.push(format!("{}: {error}", saved.path.display()));
             }
         }
         if failed.is_empty() { Ok(self.files_from(index)) } else { Err(failed.join("\n")) }
@@ -135,10 +155,11 @@ impl Checkpoints {
 
 /// What the file held before `change`, worked out from the change; `None` inside when it did not exist.
 /// The outer `None` when the change does not say.
-fn earlier(change: &Change, now: Option<&[u8]>) -> Option<Option<Vec<u8>>> {
+fn earlier(change: &Change, now: Option<&[u8]>, moved: bool) -> Option<Option<Vec<u8>>> {
     match change.kind.as_str() {
         "add" => Some(None),
         "delete" => Some(Some(change.diff.clone().into_bytes())),
+        _ if moved && change.diff.trim().is_empty() => Some(Some(now?.to_vec())),
         _ => {
             let now = String::from_utf8(now?.to_vec()).ok()?;
             unapply(&now, &change.diff).map(|text| Some(text.into_bytes()))
@@ -150,7 +171,7 @@ fn earlier(change: &Change, now: Option<&[u8]>) -> Option<Option<Vec<u8>>> {
 fn put_back(path: &Path, content: Option<&[u8]>) -> std::io::Result<()> {
     match content {
         Some(bytes) => {
-            if let Some(folder) = path.parent() {
+            if let Some(folder) = path.parent().filter(|folder| !folder.as_os_str().is_empty()) {
                 fs::create_dir_all(folder)?;
             }
             fs::write(path, bytes)
@@ -171,7 +192,7 @@ struct Hunk {
 pub fn unapply(now: &str, diff: &str) -> Option<String> {
     let mut lines: Vec<String> = now.split_inclusive('\n').map(str::to_string).collect();
     for hunk in hunks(diff)?.iter().rev() {
-        let end = hunk.start + hunk.after.len();
+        let end = hunk.start.checked_add(hunk.after.len())?;
         if lines.get(hunk.start..end)? != hunk.after.as_slice() {
             return None;
         }
@@ -202,7 +223,7 @@ fn hunks(diff: &str) -> Option<Vec<Hunk>> {
             _ => {}
         }
     }
-    Some(found)
+    (!found.is_empty()).then_some(found)
 }
 
 /// The index of the hunk's first line in the new text, from "-a,b +c,d @@".

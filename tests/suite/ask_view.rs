@@ -137,3 +137,15 @@ fn a_locked_dialog_says_how_to_answer_and_a_helper_s_name_is_shown() {
     assert_eq!(made.lines[2], " Question · agent bo");
     assert_eq!(made.lines.last().map(String::as_str), Some(" press ↑ or ↓ first · your typing is in the message box"));
 }
+
+#[test]
+fn ten_or_more_choices_align_the_typed_cursor_and_clip_the_empty_hint() {
+    let options: Vec<Value> = (1..=10).map(|n| json!({ "label": format!("Choice {n}"), "description": "" })).collect();
+    let asked = json!({ "id": "q", "header": "h", "question": "Pick?", "isOther": true, "options": options });
+    let card = quiz_card(Quiz::from_engine(&[asked]).expect("a question"));
+    let made = drawn(&card, 10, "hi");
+    assert_eq!((made.lines[made.row].as_str(), made.col), (" ▸ 11. hi", 9));
+    let narrow = triton_code::rows::Ctx { width: 20, ..crate::dock::CTX };
+    let empty = triton_code::dock::build_dock(&DockState { asking: Some(&card), choice: 10, ..BASE }, &narrow);
+    assert!(triton_code::width::text_width(&empty.lines[empty.row]) <= 20, "{:?}", empty.lines[empty.row]);
+}

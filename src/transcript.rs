@@ -523,6 +523,7 @@ impl Transcript {
 
     /// The turn stopped: steps still without a result will never get one.
     pub fn stop(&mut self) {
+        self.streamed = false;
         self.close();
         for index in 0..self.entries.len() {
             if end_waiting(&mut self.entries[index].item) {
@@ -533,6 +534,7 @@ impl Transcript {
 
     /// Start over, keeping the header.
     pub fn clear(&mut self) {
+        self.streamed = false;
         self.entries.retain(|entry| matches!(entry.item, Item::Banner(_)));
         self.points = crate::rewind::Checkpoints::default();
         (self.kept, self.epoch, self.version) = (self.entries.len(), self.epoch + 1, self.version + 1);
@@ -540,6 +542,7 @@ impl Transcript {
 
     /// Go back to before the entry at `row`: it and everything after it are taken out.
     pub fn cut(&mut self, row: usize) {
+        self.streamed = false;
         self.entries.truncate(row);
         (self.kept, self.epoch, self.cuts, self.version) = (self.entries.len(), self.epoch + 1, self.cuts + 1, self.version + 1);
     }

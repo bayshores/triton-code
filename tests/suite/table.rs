@@ -21,3 +21,11 @@ fn every_row_of_a_drawn_table_has_the_same_width() {
     assert!(widths.iter().all(|width| *width == widths[0]), "{drawn:?}");
     assert!(drawn.iter().any(|line| line.contains("alpha")) && drawn.iter().any(|line| line.contains("22")));
 }
+
+#[test]
+fn a_trailing_escaped_backslash_still_ends_its_cell_and_an_escaped_pipe_stays_inside() {
+    let plain = |text: &str| text.to_string();
+    let drawn = table_lines(&rows(&["| path | pipe |", "|---|---|", r"| C:\\ | a\|b |"]), &plain, 40);
+    assert!(drawn.iter().any(|line| line.contains(r"C:\\") && line.contains("a|b")), "{drawn:?}");
+    assert_eq!(drawn[3].matches('│').count(), 3, "{drawn:?}");
+}

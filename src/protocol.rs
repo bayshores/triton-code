@@ -49,7 +49,7 @@ pub fn parse_incoming(line: &str) -> Option<Incoming> {
     let mut message: Value = serde_json::from_str(line).ok()?;
     let params = message.get_mut("params").map(Value::take).unwrap_or(Value::Null);
     let method = message.get("method").and_then(Value::as_str).map(str::to_string);
-    let id = message.get("id").cloned();
+    let id = message.get("id").filter(|value| !value.is_null()).cloned();
     match (method, id) {
         (Some(method), Some(id)) => Some(Incoming::Ask { id, method, params }),
         (Some(method), None) => Some(Incoming::Notice { method, params }),
@@ -59,7 +59,7 @@ pub fn parse_incoming(line: &str) -> Option<Incoming> {
 }
 
 fn outcome(message: &mut Value) -> Result<Value, String> {
-    if let Some(error) = message.get("error") {
+    if let Some(error) = message.get("error").filter(|value| !value.is_null()) {
         let text = error.get("message").and_then(Value::as_str).unwrap_or("the engine reported an error");
         return Err(text.to_string());
     }

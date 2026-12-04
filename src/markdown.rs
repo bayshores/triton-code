@@ -95,15 +95,37 @@ fn numbered(line: &str) -> usize {
     if digits == 0 || text.len() == after.len() { 0 } else { line.len() - text.len() }
 }
 
+/// Paint `text` with `tone`, re-applying `tone` after any inner reset followed by more text.
+fn paint_keeping(theme: Theme, tone: Tone, text: &str) -> String {
+    let painted = theme.paint(tone, text);
+    if painted == text {
+        return painted;
+    }
+    let reset = "\u{1b}[0m";
+    let code = &painted[..painted.len() - text.len() - reset.len()];
+    let mut out = String::from(code);
+    let mut rest = text;
+    while let Some(at) = rest.find(reset) {
+        let after = &rest[at + reset.len()..];
+        out.push_str(&rest[..at + reset.len()]);
+        if !after.trim_start_matches(reset).is_empty() {
+            out.push_str(code);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out + reset
+}
+
 /// Wrapped lines of a list item line up under its text, not under its bullet.
 fn style_line(line: &str, theme: Theme, width: Option<usize>) -> String {
     if let Some((level, text)) = heading(line) {
-        let bold = theme.paint(Tone::Bold, &style_inline(text, theme));
-        return if level == 1 { theme.paint(Tone::Italic, &bold) } else { bold };
+        let bold = paint_keeping(theme, Tone::Bold, &style_inline(text, theme));
+        return if level == 1 { paint_keeping(theme, Tone::Italic, &bold) } else { bold };
     }
     if let Some(quote) = line.trim_start().strip_prefix('>') {
         let quote = quote.strip_prefix(char::is_whitespace).unwrap_or(quote);
-        return format!("▎ {}", theme.paint(Tone::Italic, &style_inline(quote, theme)));
+        return format!("▎ {}", paint_keeping(theme, Tone::Italic, &style_inline(quote, theme)));
     }
     let lead = line.len() - line.trim_start().len();
     let item = bullet(line);
@@ -136,25 +158,34 @@ fn style_inline(text: &str, theme: Theme) -> String {
 
 /// Links, bold and emphasis in text that holds no inline code.
 fn style_plain(text: &str, theme: Theme) -> String {
-    let bold = replace_pairs(&replace_links(text), "**", |inner| theme.paint(Tone::Bold, inner));
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((open, label, address, end)) = next_link(rest) {
+        out.push_str(&style_marks(&rest[..open], theme));
+        let shown = if label == address { address.to_string() } else { format!("{} ({address})", style_marks(label, theme)) };
+        out.push_str(&shown);
+        rest = &rest[open + end..];
+    }
+    out + &style_marks(rest, theme)
+}
+
+/// Bold and emphasis outside links and inline code.
+fn style_marks(text: &str, theme: Theme) -> String {
+    let bold = replace_pairs(text, "**", |inner| paint_keeping(theme, Tone::Bold, &emphasize(inner, theme)));
     emphasize(&bold, theme)
 }
 
-/// `[text](address)` is shown as "text (address)": a terminal has no hidden links.
-fn replace_links(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(open) = rest.find('[') {
-        let Some((label, address, end)) = link_at(&rest[open..]) else {
-            out.push_str(&rest[..=open]);
-            rest = &rest[open + 1..];
-            continue;
-        };
-        out.push_str(&rest[..open]);
-        out.push_str(&if label == address { address.to_string() } else { format!("{label} ({address})") });
-        rest = &rest[open + end..];
+/// The first markdown link in `text`: its start offset, label, address and byte length.
+fn next_link(text: &str) -> Option<(usize, &str, &str, usize)> {
+    let mut scan = 0;
+    while let Some(at) = text[scan..].find('[') {
+        let open = scan + at;
+        if let Some((label, address, end)) = link_at(&text[open..]) {
+            return Some((open, label, address, end));
+        }
+        scan = open + 1;
     }
-    out + rest
+    None
 }
 
 /// The link starting at the `[` that opens `text`: its label, its address and its length.
@@ -210,7 +241,7 @@ fn emphasize(text: &str, theme: Theme) -> String {
         match emphasis_at(&characters, index, free_from) {
             Some(close) => {
                 let inner: String = characters[index + 1..close].iter().collect();
-                out.push_str(&theme.paint(Tone::Italic, &inner));
+                out.push_str(&paint_keeping(theme, Tone::Italic, &inner));
                 (index, free_from) = (close + 1, close + 2);
             }
             None => {

@@ -125,4 +125,50 @@ fn a_diff_is_undone_hunk_by_hunk() {
     assert_eq!(unapply("one\n", "@@ -1 +1 @@\n-one\n+two\n"), None);
     assert_eq!(unapply("x\ny\n", "@@ -1,0 +2 @@\n+y\n").as_deref(), Some("x\n"));
     assert_eq!(unapply("two", "@@ -1 +1 @@\n-one\n\\ No newline at end of file\n+two\n\\ No newline at end of file\n").as_deref(), Some("one"));
+    assert_eq!(unapply("one\n", ""), None);
+    assert_eq!(unapply("one\n", "Binary files a and b differ\n"), None);
+}
+
+#[test]
+fn a_second_change_in_the_same_turn_does_not_overwrite_the_settled_snapshot() {
+    let root = temp_dir("rewind-same-turn");
+    let (created, edited) = (root.join("tmp.txt"), root.join("edit.txt"));
+    fs::write(&edited, "v0\n").expect("a file");
+    let mut points = Checkpoints::default();
+    points.open("t1", "churn", 1);
+    points.before("t1", &created);
+    fs::write(&created, "temp\n").expect("a file");
+    points.settle("t1", &Change { path: created.clone(), kind: "add".into(), diff: "temp\n".into() });
+    fs::remove_file(&created).expect("removed");
+    points.settle("t1", &Change { path: created.clone(), kind: "delete".into(), diff: "temp\n".into() });
+    points.before("t1", &edited);
+    fs::write(&edited, "v1\n").expect("a file");
+    points.settle("t1", &Change { path: edited.clone(), kind: "update".into(), diff: "@@ -1 +1 @@\n-v0\n+v1\n".into() });
+    fs::write(&edited, "v0\n").expect("a file");
+    points.settle("t1", &Change { path: edited.clone(), kind: "update".into(), diff: "@@ -1 +1 @@\n-v1\n+v0\n".into() });
+    assert_eq!(points.restore(0), Ok(2));
+    assert!(!created.exists());
+    assert_eq!(path_text(&edited).as_deref(), Some("v0\n"));
+}
+
+#[test]
+fn a_late_snapshot_of_a_moved_file_is_rebuilt_from_its_new_place() {
+    let root = temp_dir("rewind-moved");
+    let (old, moved, pure_old, pure_new) = (root.join("old.txt"), root.join("new.txt"), root.join("p1.txt"), root.join("p2.txt"));
+    fs::write(&moved, "two\n").expect("a file");
+    fs::write(&pure_new, "same\n").expect("a file");
+    let mut points = Checkpoints::default();
+    points.open("t1", "move", 1);
+    points.before("t1", &old);
+    points.before("t1", &moved);
+    points.before("t1", &pure_old);
+    points.before("t1", &pure_new);
+    let update = Change { path: old.clone(), kind: "update".into(), diff: "@@ -1 +1 @@\n-one\n+two\n".into() };
+    points.settle_moved("t1", &update, Some(&moved));
+    points.settle_moved("t1", &Change { path: moved.clone(), kind: "add".into(), diff: String::new() }, None);
+    points.settle_moved("t1", &Change { path: pure_old.clone(), kind: "update".into(), diff: String::new() }, Some(&pure_new));
+    points.settle_moved("t1", &Change { path: pure_new.clone(), kind: "add".into(), diff: String::new() }, None);
+    assert_eq!(points.restore(0), Ok(4));
+    assert_eq!((path_text(&old).as_deref(), moved.exists()), (Some("one\n"), false));
+    assert_eq!((path_text(&pure_old).as_deref(), pure_new.exists()), (Some("same\n"), false));
 }

@@ -220,7 +220,7 @@ impl Session {
             // Questions were answered above.
             Wanted::Questions { .. } => {}
             Wanted::Tool { ref id, ref item } => self.decide_tool(link, id, item, answer),
-            Wanted::Form(filling) => self.fill(link, filling, answer, choice),
+            Wanted::Form(filling) => self.fill(link, filling, ask.owner, answer, choice),
             Wanted::Agree { id, item, address } => self.agree(link, (&id, &item), address, answer),
             Wanted::Plan => self.start_plan(link, answer),
             Wanted::Rewind(step) => self.rewind_answer(link, step, answer, choice),
@@ -230,7 +230,7 @@ impl Session {
 
     /// An answer was given. An agent's question can be answered when no turn of the conversation runs,
     /// so what waited goes now.
-    fn after_answer(&mut self, link: &mut dyn Link) {
+    pub(super) fn after_answer(&mut self, link: &mut dyn Link) {
         if self.asks.is_empty() {
             self.release(link);
         }

@@ -29,6 +29,13 @@ impl Vim {
         *self = Vim::default();
     }
 
+    /// Keep the editor's cursor valid for the current vim mode after an external edit.
+    pub fn sync_cursor(&self, editor: &mut Editor) {
+        if self.normal {
+            settle(editor);
+        }
+    }
+
     /// Apply one key to the editor; returns what the interface must do.
     pub fn apply(&mut self, key: Key, editor: &mut Editor) -> Edit {
         let plain = !key.ctrl && !key.meta;
@@ -40,13 +47,18 @@ impl Vim {
             }
             return editor.apply_key(key);
         }
+        settle(editor);
         let pending = self.pending.take();
         match key.press {
             Press::Char(character) if plain => self.normal_char(pending, character, editor),
             Press::Escape => return Edit::Escape,
             Press::Backspace => editor.cursor = left(&editor.chars, editor.cursor),
             _ => {
+                let before = (editor.chars.clone(), editor.cursor);
                 let edit = editor.apply_key(key);
+                if editor.chars != before.0 {
+                    self.keep_snapshot(before);
+                }
                 settle(editor);
                 return edit;
             }
@@ -84,7 +96,7 @@ impl Vim {
         let (chars, at) = (&editor.chars, editor.cursor);
         let (start, end) = (line_start(chars, at), line_end(chars, at));
         match character {
-            'x' => self.cut(editor, at, at + 1, false),
+            'x' => self.cut(editor, at, (at + 1).min(end), false),
             'D' => self.cut(editor, at, end, false),
             'C' => self.cut(editor, at, end, true),
             'i' => self.typing(editor, at),
@@ -116,8 +128,10 @@ impl Vim {
 
     /// Remove the characters from `from` up to `to`; then type there, or stay in normal mode.
     fn cut(&mut self, editor: &mut Editor, from: usize, to: usize, then_type: bool) {
-        self.keep(editor);
         let to = to.min(editor.chars.len());
+        if from < to || then_type {
+            self.keep(editor);
+        }
         if from < to {
             editor.chars.drain(from..to);
         }
@@ -164,10 +178,14 @@ impl Vim {
 
     /// Remember the text before a change, so `u` can take it back.
     fn keep(&mut self, editor: &Editor) {
+        self.keep_snapshot((editor.chars.clone(), editor.cursor));
+    }
+
+    fn keep_snapshot(&mut self, snapshot: (Vec<char>, usize)) {
         if self.undo.len() == UNDO_STEPS {
             self.undo.remove(0);
         }
-        self.undo.push((editor.chars.clone(), editor.cursor));
+        self.undo.push(snapshot);
     }
 
     /// `u`: put back the text as it was before the last change.

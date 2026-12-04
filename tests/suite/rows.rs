@@ -185,3 +185,11 @@ fn thinking_breaks_between_words() {
     let work = Item::Work(Work { steps: vec![Quiet::Thought(thought)], open: true, done: true });
     assert_eq!(item_rows(&work, &Ctx { width: 14, ..CTX }), ["· thought 2s", "  alpha beta", "  gamma delta", "  last"]);
 }
+
+#[test]
+fn a_running_step_clips_long_progress_to_the_screen_width() {
+    let mut step = run("c1", "cargo test");
+    step.progress = "running a very long progress description that exceeds twenty columns".to_string();
+    let rows = item_rows(&Item::Step(step), &Ctx { width: 24, ..CTX });
+    assert!(rows.iter().all(|row| text_width(row) <= 24), "{rows:?}");
+}

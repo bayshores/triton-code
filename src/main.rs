@@ -34,7 +34,8 @@ use triton_code::theme::{Theme, color_support};
 use triton_code::transcript::Collapse;
 use triton_code::tui::{Tui, View};
 use triton_code::update::{
-    Found, Install, Installer, Look, fetch_release, footer_text, how_installed, installs_itself, look, notes_to_show, npm_install, update_command,
+    Found, Install, Installer, Look, fetch_release, footer_text, how_installed, installing, installs_itself, look, notes_to_show, npm_install, stop_install,
+    update_command,
 };
 use triton_code::words::{own_words, pick_word};
 
@@ -45,7 +46,19 @@ fn main() {
         println!("{}", fault.message());
         1
     });
+    stop_update();
     std::process::exit(code);
+}
+
+/// Stop any active background npm update and wait briefly for it to release `update.lock`.
+fn stop_update() {
+    stop_install();
+    if installing() {
+        let handle = UPDATE_THREAD.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(handle) = handle {
+            let _ = handle.join();
+        }
+    }
 }
 
 fn run(argv: &[&str], env: &Env) -> Result<i32, Fault> {
@@ -139,7 +152,7 @@ impl Place<'_> {
         let npm = how_installed(self.env) == Install::Npm && !cfg!(windows);
         let installs = if by_hand { npm } else { installs_itself(self.env, &read_settings(&home), cfg!(windows)) };
         LAST_LOOK.store(now_ms(), Ordering::Relaxed);
-        std::thread::spawn(move || {
+        let handle = std::thread::spawn(move || {
             let tell = |found: Found| drop(sender.send(Event::Update(found, by_hand)));
             tell(Found::Checking);
             let install = |version: &str| npm_install(&home, version, now_ms());
@@ -148,6 +161,9 @@ impl Place<'_> {
             let found = look(&home, env!("CARGO_PKG_VERSION"), now_ms(), &look_now);
             tell(if by_hand || found != Found::Unreachable { found } else { Found::Newest });
         });
+        if let Ok(mut slot) = UPDATE_THREAD.lock() {
+            *slot = Some(handle);
+        }
     }
 
     /// The things that run now and then while the session is open: the status line, and an hourly look for a newer version.
@@ -332,6 +348,8 @@ fn plain(place: &Place, flags: &Flags) -> Result<i32, Fault> {
 struct RawTerminal {
     /// Windows only: the console is reporting the mouse.
     mouse: bool,
+    /// The terminal is on the alternate screen buffer (`\x1b[?1049h`).
+    alt_screen: bool,
     /// The terminal was asked to tell Shift+Return from Return, and must be told to stop.
     keyboard: bool,
     /// The terminal is taken; false while another program has it.
@@ -340,7 +358,7 @@ struct RawTerminal {
 
 impl RawTerminal {
     fn enter() -> Result<RawTerminal, Fault> {
-        let mut raw = RawTerminal { mouse: false, keyboard: false, held: false };
+        let mut raw = RawTerminal { mouse: false, alt_screen: false, keyboard: false, held: false };
         raw.take()?;
         Ok(raw)
     }
@@ -367,17 +385,31 @@ impl RawTerminal {
             return;
         }
         self.mouse(false);
-        // Mouse reports are turned off here as well, so a crash does not leave them on.
-        print!("\u{1b}[?1006l\u{1b}[?1002l\u{1b}[?1000l");
-        if self.keyboard {
-            let _ = crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
+        let mut out = std::io::stdout();
+        // Sync-output off, mouse reports off, cursor visible; leave alt screen before popping main-screen keys.
+        let mut reset = String::from("\u{1b}[?2026l\u{1b}[?1006l\u{1b}[?1002l\u{1b}[?1000l\u{1b}[?25h");
+        if std::mem::replace(&mut self.alt_screen, false) {
+            if self.keyboard {
+                reset.push_str("\u{1b}[<u");
+            }
+            reset.push_str("\u{1b}[?1049l");
         }
-        let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste, DisableFocusChange);
+        let _ = out.write_all(reset.as_bytes()).and_then(|()| out.flush());
+        if self.keyboard {
+            let _ = crossterm::execute!(out, PopKeyboardEnhancementFlags);
+        }
+        let _ = crossterm::execute!(out, DisableBracketedPaste, DisableFocusChange);
         let _ = disable_raw_mode();
     }
 
     /// Write a frame, and say whether the mouse is wanted after it.
     fn show(&mut self, text: &str, mouse: bool) {
+        match (text.rfind("\u{1b}[?1049h"), text.rfind("\u{1b}[?1049l")) {
+            (Some(on), Some(off)) => self.alt_screen = on > off,
+            (Some(_), None) => self.alt_screen = true,
+            (None, Some(_)) => self.alt_screen = false,
+            (None, None) => {}
+        }
         let mut out = std::io::stdout();
         let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
         self.mouse(mouse);
@@ -463,6 +495,8 @@ const TICK: Duration = Duration::from_millis(100);
 const LOOK_AGAIN_MS: u64 = 60 * 60 * 1_000;
 /// When the last look for a newer version started, in milliseconds.
 static LAST_LOOK: AtomicU64 = AtomicU64::new(0);
+/// The most recent background update thread, joined on exit if an install is in progress.
+static UPDATE_THREAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 /// How long the loop sleeps when nothing runs.
 const IDLE: Duration = Duration::from_millis(1_000);
 

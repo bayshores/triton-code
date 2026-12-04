@@ -1,13 +1,17 @@
 //! Triton's home folder, the gateway address, the key check and the settings file.
 
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Map, Value};
 
 use crate::args::{Flags, Mode};
 use crate::env::Env;
 use crate::fault::Fault;
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// The gateway's host root.
 pub const DEFAULT_BASE_URL: &str = "https://tritonai-api.ucsd.edu";
@@ -37,9 +41,12 @@ pub struct Config {
     pub effort: Option<String>,
 }
 
-/// Strip a trailing slash and refuse a base URL that carries /v1.
+/// Strip a trailing slash and refuse an empty base URL or one that carries /v1.
 pub fn normalize_base_url(raw: &str) -> Result<String, Fault> {
     let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err(Fault::Config("TRITON_BASE_URL must not be empty".to_string()));
+    }
     if trimmed.ends_with("/v1") {
         return Err(Fault::Config("TRITON_BASE_URL must be the host root, without /v1".to_string()));
     }
@@ -48,7 +55,7 @@ pub fn normalize_base_url(raw: &str) -> Result<String, Fault> {
 
 /// Triton's home: TRITON_CODE_HOME, else ~/.triton-code.
 pub fn resolve_home(env: &Env) -> PathBuf {
-    match env.get("TRITON_CODE_HOME") {
+    match env.filled("TRITON_CODE_HOME") {
         Some(home) => PathBuf::from(home),
         None => Path::new(env.home().unwrap_or(".")).join(".triton-code"),
     }
@@ -64,12 +71,51 @@ pub fn read_settings(home: &Path) -> Settings {
 }
 
 /// Merge a patch into triton.json, creating the home folder if needed.
-pub fn write_settings(home: &Path, patch: Settings) -> std::io::Result<()> {
-    let mut next = read_settings(home);
+/// Refuses to overwrite an existing file that cannot be parsed as JSON.
+pub fn write_settings(home: &Path, patch: Settings) -> io::Result<()> {
+    let path = home.join("triton.json");
+    let mut next = read_existing(&path)?;
     next.extend(patch);
     fs::create_dir_all(home)?;
-    let text = serde_json::to_string_pretty(&Value::Object(next)).unwrap_or_default();
-    fs::write(home.join("triton.json"), text + "\n")
+    let text = serde_json::to_string_pretty(&Value::Object(next)).unwrap_or_default() + "\n";
+    write_atomic(&path, &text)
+}
+
+fn read_existing(path: &Path) -> io::Result<Settings> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Settings::new()),
+        Err(error) => return Err(error),
+    };
+    if text.trim().is_empty() {
+        return Ok(Settings::new());
+    }
+    match serde_json::from_str(&text) {
+        Ok(Value::Object(settings)) => Ok(settings),
+        _ => Err(io::Error::new(ErrorKind::InvalidData, "triton.json is not a valid JSON object")),
+    }
+}
+
+fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_extension(format!("json.{}.{seq}.tmp", std::process::id()));
+    fs::write(&temp, text)?;
+    if let Err(error) = replace_file(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(_) if cfg!(windows) && to.exists() => {
+            let _ = fs::remove_file(to);
+            fs::rename(from, to)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn setting<'a>(settings: &'a Settings, name: &str) -> Option<&'a str> {
@@ -95,7 +141,7 @@ pub fn load_config(env: &Env, flags: &Flags) -> Result<Config, Fault> {
     let model = flags.model.as_deref().or(setting(&settings, "model")).or(env.filled("TRITON_MODEL"));
     let saved_mode = setting(&settings, "mode").and_then(Mode::from_word);
     Ok(Config {
-        base_url: normalize_base_url(env.get("TRITON_BASE_URL").unwrap_or(DEFAULT_BASE_URL))?,
+        base_url: normalize_base_url(env.filled("TRITON_BASE_URL").unwrap_or(DEFAULT_BASE_URL))?,
         model: model.unwrap_or(DEFAULT_MODEL).to_string(),
         mode: flags.mode.or(saved_mode).unwrap_or(Mode::Auto),
         effort: setting(&settings, "effort").map(str::to_string),

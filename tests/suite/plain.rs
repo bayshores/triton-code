@@ -162,3 +162,20 @@ fn a_hidden_answer_is_typed_unseen_and_the_terminal_shows_text_again_afterwards(
     let after = drawn(&mut plain, &session);
     assert!(after.starts_with("\u{1b}[28m") && !after.contains("s3cret"), "{after:?}");
 }
+
+#[test]
+fn closing_a_plain_session_during_a_hidden_prompt_reveals_text_again() {
+    let (mut session, mut link) = session("plain-secret-close");
+    session.incoming(&mut link, Incoming::Answer { id: 2, outcome: Ok(json!({ "thread": { "id": "t1" } })) });
+    let asked = json!({ "id": "t", "header": "Token", "question": "Paste the token.", "isSecret": true });
+    let params = json!({ "itemId": "q", "questions": [asked] });
+    session.incoming(&mut link, Incoming::Ask { id: json!(4), method: "item/tool/requestUserInput".to_string(), params });
+    let mut plain = Plain::default();
+    assert!(drawn(&mut plain, &session).ends_with("\u{1b}[8m"));
+    let mut out = Vec::new();
+    plain.close(&mut out);
+    assert_eq!(String::from_utf8(out).expect("text"), "\u{1b}[28m");
+    let mut again = Vec::new();
+    plain.close(&mut again);
+    assert!(again.is_empty());
+}

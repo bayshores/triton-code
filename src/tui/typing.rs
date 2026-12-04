@@ -18,6 +18,7 @@ impl Tui {
             Step::Take(text) => {
                 self.search = None;
                 self.editor.set_text(&text);
+                self.sync_vim();
             }
             Step::Leave => self.search = None,
         }
@@ -27,6 +28,13 @@ impl Tui {
     /// Ctrl+R: open a search of the earlier inputs; what is typed stays until a match is taken.
     pub(super) fn start_search(&mut self) {
         self.search = Some(Search::new(&self.editor.history));
+    }
+
+    /// Keep vim cursor state valid after the editor buffer changed outside vim.
+    pub(super) fn sync_vim(&mut self) {
+        if let Some(vim) = self.vim.as_ref() {
+            vim.sync_cursor(&mut self.editor);
+        }
     }
 
     /// A key for the input: through vim keys when they are on, else straight to the editor.
@@ -67,7 +75,10 @@ impl Tui {
     /// The editor ended: its text goes in the input, or a short note says why it did not.
     pub fn outside_done(&mut self, outcome: Result<String, String>, session: &mut Session) {
         match outcome {
-            Ok(text) => self.editor.set_text(&text),
+            Ok(text) => {
+                self.editor.set_text(&text);
+                self.sync_vim();
+            }
             Err(why) => session.note(&why),
         }
     }

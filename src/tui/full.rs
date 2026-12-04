@@ -330,10 +330,12 @@ impl Tui {
     fn pick(&mut self, index: usize, session: &Session) {
         let matches = list_matches(&self.editor.text(), &super::skill_items(session));
         if let Some(item) = matches.get(index) {
-            return self.editor.set_text(&item.name);
+            self.editor.set_text(&item.name);
+            return self.sync_vim();
         }
         if let Some(file) = self.file_offers().get(index) {
             (self.editor.chars, self.editor.cursor) = fill_mention(&self.editor.chars, self.editor.cursor, file);
+            self.sync_vim();
         }
     }
 }

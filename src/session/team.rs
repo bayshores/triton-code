@@ -11,7 +11,7 @@ use super::{Effect, INSTRUCTIONS, Sent, Session};
 use crate::ask;
 use crate::custom::Helper;
 use crate::levels::{self, Pick, Wish};
-use crate::protocol::{Link, thread_start, turn_start};
+use crate::protocol::{Link, add_folders, thread_start, turn_start};
 use crate::report::export_text;
 use crate::team::{self, Row};
 use crate::theme::Tone;
@@ -117,6 +117,9 @@ impl Session {
                 let mut params = thread_start(&self.setup.cwd, self.mode, &instructions);
                 params["ephemeral"] = json!(true);
                 params["dynamicTools"] = json!([team::send_tool()]);
+                if let Some(config) = self.picture_config_for(&self.agents.list[index].pick.model) {
+                    params["config"] = config;
+                }
                 let mate = &mut self.agents.list[index];
                 mate.call = Some(id);
                 self.sent.insert(link.request("thread/start", params), Sent::Mate { id: mate.id });
@@ -295,7 +298,7 @@ impl Session {
     /// goes first, or the engine does something of the user's own.
     fn lead_waits(&self) -> bool {
         let user = !self.asks.is_empty() || !self.waiting.is_empty() || self.shell || self.help.own;
-        let engine = self.stopping || self.team.compacting || self.extending() || self.sent.values().any(|sent| *sent == Sent::Threads);
+        let engine = self.stopping || self.team.compacting || self.extending() || self.thread_changing();
         user || engine || self.team.held
     }
 
@@ -312,7 +315,8 @@ impl Session {
             return self.start_turn(link, team::ARRIVED);
         }
         let effort = levels::sent(&self.model, self.effort.as_deref());
-        let params = turn_start(&thread, team::ARRIVED, self.mode, &self.model, effort);
+        let mut params = turn_start(&thread, team::ARRIVED, self.mode, &self.model, effort);
+        add_folders(&mut params, &self.threads.folders, false);
         self.sent.insert(link.request("turn/start", params), Sent::Team(DELIVERING));
     }
 

@@ -5,14 +5,22 @@
 //! What was learned is kept in `update.json` in Triton Code's home folder.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
 use crate::config::Settings;
 use crate::env::Env;
 use crate::theme::Tone;
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+static STOPPING: AtomicBool = AtomicBool::new(false);
+static INSTALLING: AtomicBool = AtomicBool::new(false);
 
 /// Where the newest release is described.
 pub const RELEASES_API: &str = "https://api.github.com/repos/bayshores/triton-code/releases/latest";
@@ -161,7 +169,25 @@ pub fn write_state(home: &Path, patch: &Value) {
         state.extend(patch.clone());
     }
     let _ = fs::create_dir_all(home);
-    let _ = fs::write(state_file(home), format!("{state:#}\n"));
+    let _ = write_atomic(&state_file(home), &format!("{state:#}\n"));
+}
+
+fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_extension(format!("json.{}.{seq}.tmp", std::process::id()));
+    fs::write(&temp, text)?;
+    let moved = match fs::rename(&temp, path) {
+        Ok(()) => Ok(()),
+        Err(_) if cfg!(windows) && path.exists() => {
+            let _ = fs::remove_file(path);
+            fs::rename(&temp, path)
+        }
+        Err(error) => Err(error),
+    };
+    if moved.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    moved
 }
 
 /// The release update.json knows of, when it knows one.
@@ -302,41 +328,123 @@ pub fn release_notes_text(home: &Path, current: &str) -> String {
     }
 }
 
-/// Take the install lock; false while another window installs. A lock older than ten minutes is taken over.
-fn take_lock(home: &Path, now: u64) -> bool {
+/// An active update install lock; dropping it removes the lock file.
+#[derive(Debug)]
+pub struct UpdateLock(PathBuf);
+
+impl Drop for UpdateLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Ask any background update install to stop so the program can exit cleanly.
+pub fn stop_install() {
+    STOPPING.store(true, Ordering::SeqCst);
+}
+
+/// True while a background update install is holding or taking the install lock.
+pub fn installing() -> bool {
+    INSTALLING.load(Ordering::SeqCst)
+}
+
+/// Take the install lock; none while another window holds it. A lock older than ten minutes is taken over.
+pub fn acquire_lock(home: &Path, now: u64) -> Option<UpdateLock> {
+    let _ = fs::create_dir_all(home);
     let lock = home.join("update.lock");
-    let held_since = fs::read_to_string(&lock).ok().and_then(|text| text.trim().parse::<u64>().ok());
-    if held_since.is_some_and(|since| now.saturating_sub(since) < LOCK_STALE_MS) {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let staged = home.join(format!("update.lock.{}.{seq}", std::process::id()));
+    fs::write(&staged, now.to_string()).ok()?;
+    let got = link_lock(&staged, &lock, now);
+    let _ = fs::remove_file(&staged);
+    got.then_some(UpdateLock(lock))
+}
+
+fn link_lock(staged: &Path, lock: &Path, now: u64) -> bool {
+    match fs::hard_link(staged, lock) {
+        Ok(()) => true,
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => break_stale(staged, lock, now),
+        Err(error) if error.kind() == ErrorKind::Unsupported => fallback_lock(staged, lock, now),
+        Err(_) => false,
+    }
+}
+
+fn break_stale(staged: &Path, lock: &Path, now: u64) -> bool {
+    if !lock_is_stale(lock, now) {
         return false;
     }
-    let _ = fs::remove_file(&lock);
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lock)
-        .and_then(|mut file| std::io::Write::write_all(&mut file, now.to_string().as_bytes()))
-        .is_ok()
+    let _ = fs::remove_file(lock);
+    fs::hard_link(staged, lock).is_ok()
+}
+
+fn fallback_lock(staged: &Path, lock: &Path, now: u64) -> bool {
+    if lock.exists() && !lock_is_stale(lock, now) {
+        return false;
+    }
+    if lock.exists() {
+        let _ = fs::remove_file(lock);
+    }
+    let text = fs::read(staged).unwrap_or_default();
+    fs::OpenOptions::new().write(true).create_new(true).open(lock).and_then(|mut file| std::io::Write::write_all(&mut file, &text)).is_ok()
+}
+
+fn lock_is_stale(lock: &Path, now: u64) -> bool {
+    if let Some(since) = fs::read_to_string(lock).ok().and_then(|text| text.trim().parse::<u64>().ok()) {
+        return now.saturating_sub(since) >= LOCK_STALE_MS;
+    }
+    fs::metadata(lock)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age.as_millis() >= u128::from(LOCK_STALE_MS))
+}
+
+struct InstallingGuard;
+
+impl Drop for InstallingGuard {
+    fn drop(&mut self) {
+        INSTALLING.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Install a release with npm, writing what npm prints to update.log.
 pub fn npm_install(home: &Path, version: &str, now: u64) -> Result<(), String> {
-    if !take_lock(home, now) {
-        return Err("another window is installing it".to_string());
+    if STOPPING.load(Ordering::SeqCst) {
+        return Err("interrupted".to_string());
     }
-    let outcome = run_npm(home, version);
-    let _ = fs::remove_file(home.join("update.lock"));
-    outcome
+    INSTALLING.store(true, Ordering::SeqCst);
+    let _guard = InstallingGuard;
+    if STOPPING.load(Ordering::SeqCst) {
+        return Err("interrupted".to_string());
+    }
+    let Some(_lock) = acquire_lock(home, now) else {
+        return Err("another window is installing it".to_string());
+    };
+    run_npm(home, version)
 }
 
 fn run_npm(home: &Path, version: &str) -> Result<(), String> {
     let log = fs::File::create(home.join("update.log")).map_err(|error| error.to_string())?;
     let errors = log.try_clone().map_err(|error| error.to_string())?;
-    let mut npm = Command::new("npm");
-    npm.args(["install", "-g", &package_url(version)]).stdin(Stdio::null()).stdout(log).stderr(errors);
-    match npm.status() {
-        Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(format!("npm ended with {status}")),
-        Err(error) => Err(format!("npm could not be started: {error}")),
+    let mut child = Command::new("npm")
+        .args(["install", "-g", &package_url(version)])
+        .stdin(Stdio::null())
+        .stdout(log)
+        .stderr(errors)
+        .spawn()
+        .map_err(|error| format!("npm could not be started: {error}"))?;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(format!("npm ended with {status}")),
+            Ok(None) if STOPPING.load(Ordering::SeqCst) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("interrupted".to_string());
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Err(error) => return Err(format!("npm failed: {error}")),
+        }
     }
 }
 

@@ -15,3 +15,11 @@ fn the_home_folder_is_home_or_on_windows_userprofile() {
     assert_eq!(Env::of(&[("HOME", ""), ("USERPROFILE", r"C:\Users\x")]).home(), Some(r"C:\Users\x"));
     assert_eq!(Env::of(&[]).home(), None);
 }
+
+#[test]
+fn lookup_can_match_variable_names_without_case_as_on_windows() {
+    let env = Env::of(&[("UserProfile", r"C:\Users\x"), ("Path", "/bin")]);
+    assert_eq!(env.lookup("USERPROFILE", false), None);
+    assert_eq!(env.lookup("USERPROFILE", true), Some(r"C:\Users\x"));
+    assert_eq!(env.lookup("PATH", true), Some("/bin"));
+}

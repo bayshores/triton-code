@@ -122,7 +122,18 @@ pub fn wrap_styled(text: &str, width: usize) -> Vec<String> {
 
 /// The line cut to `width` columns, colors closed.
 pub fn clip_styled(text: &str, width: usize) -> String {
-    wrap_styled(text, width.max(1)).swap_remove(0)
+    if width == 0 {
+        return String::new();
+    }
+    let (mut row, mut used) = (Vec::new(), 0);
+    for piece in pieces(text) {
+        if piece.is_char() && used + piece.wide() > width {
+            break;
+        }
+        used += piece.wide();
+        row.push(piece);
+    }
+    if row.iter().any(Piece::is_char) { render(&row, &[], true) } else { String::new() }
 }
 
 /// The line with columns `from` up to `to` shown in reverse, the way a selection looks.

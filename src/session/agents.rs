@@ -9,7 +9,7 @@ use super::helpers::{LIMIT, is_step};
 use super::{Sent, Session};
 use crate::feed::{FeedState, feed};
 use crate::levels::Pick;
-use crate::protocol::{Link, turn_start};
+use crate::protocol::{Link, add_folders, turn_start};
 use crate::team::{self, Listed, State};
 use crate::theme::Tone;
 use crate::transcript::{Collapse, Transcript};
@@ -472,7 +472,9 @@ impl Session {
         let agent = &mut self.agents.list[index];
         let mut params = turn_start(thread, said, self.mode, &agent.pick.model, agent.pick.effort.as_deref());
         params["collaborationMode"]["mode"] = json!("default");
+        add_folders(&mut params, &self.threads.folders, false);
         self.attach_skill(&mut params, said);
+        self.attach_images(&mut params, said);
         let agent = &mut self.agents.list[index];
         (agent.working, agent.feed.word) = (true, word);
         self.sent.insert(link.request("turn/start", params), sent);

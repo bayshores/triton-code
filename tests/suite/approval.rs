@@ -113,3 +113,14 @@ fn a_tool_s_answer_is_sent_as_an_action_with_what_to_remember() {
     assert_eq!(tool_reply(Answer::Always), json!({ "action": "accept", "content": {}, "_meta": { "persist": "always" } }));
     assert_eq!(tool_reply(Answer::No), json!({ "action": "decline" }));
 }
+
+#[test]
+fn windows_file_names_and_multiple_amendments_are_handled_safely() {
+    let card = change_card(&[file(r"C:\repo\src\main.rs", ChangeKind::Update)], &json!({}), None, "/home/x");
+    assert_eq!((card.subject.as_str(), card.question.as_str()), ("main.rs", "Edit main.rs?"));
+    let first = json!({ "acceptWithExecpolicyAmendment": { "execpolicy_amendment": ["cargo", "test"] } });
+    let second = json!({ "acceptWithExecpolicyAmendment": { "execpolicy_amendment": ["cargo"] } });
+    let cmd = command_card(&json!({ "command": "cargo test", "availableDecisions": ["accept", first, second, "cancel"] }));
+    assert_eq!(cmd.answers, [Answer::Once, Answer::Always, Answer::No]);
+    assert_eq!(decision_reply(&cmd, Answer::Always), Some(json!({ "decision": first })));
+}

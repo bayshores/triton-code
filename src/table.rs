@@ -45,13 +45,29 @@ fn split_row(row: &str, style: &dyn Fn(&str) -> String) -> Vec<Cell> {
             ('|', false) => cells.push(String::new()),
             _ => cells.last_mut().expect("one cell").push(character),
         }
-        escaped = character == '\\';
+        escaped = !escaped && character == '\\';
     }
     let cell = |raw: &String| {
-        let styled = style(&raw.trim().replace("\\|", "|"));
+        let styled = style(&unescape_pipe(raw.trim()));
         Cell { plain: strip_ansi(&styled), styled }
     };
     cells.iter().map(cell).collect()
+}
+
+/// Turn `\|` into `|` while preserving escaped backslashes `\\`.
+fn unescape_pipe(text: &str) -> String {
+    let (mut out, mut chars) = (String::with_capacity(text.len()), text.chars().peekable());
+    while let Some(character) = chars.next() {
+        if character == '\\' && chars.peek() == Some(&'|') {
+            out.push(chars.next().unwrap_or('|'));
+        } else if character == '\\' && chars.peek() == Some(&'\\') {
+            out.push(character);
+            out.push(chars.next().unwrap_or('\\'));
+        } else {
+            out.push(character);
+        }
+    }
+    out
 }
 
 /// Take columns off the widest column until the table fits in `room`.

@@ -125,3 +125,30 @@ impl Link for FakeLink {
         self.replies.push((id.clone(), result));
     }
 }
+
+fn run_bin(args: &[&str], strip_key: bool) -> (Option<i32>, String) {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_triton-code"));
+    cmd.args(args).stdin(std::process::Stdio::null());
+    if strip_key {
+        cmd.env_remove("TRITONAI_API_KEY");
+    }
+    let output = cmd.output().expect("triton-code binary ran");
+    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    (output.status.code(), text)
+}
+
+#[test]
+fn the_binary_answers_help_and_version_and_rejects_bad_flags_or_missing_key() {
+    let (code, help) = run_bin(&["--help"], false);
+    assert_eq!(code, Some(0));
+    assert!(help.contains("Usage: triton-code") && help.contains("Unofficial."), "{help}");
+    let (code, version) = run_bin(&["--version"], false);
+    assert_eq!(code, Some(0));
+    assert!(version.contains(&format!("triton-code {}", env!("CARGO_PKG_VERSION"))), "{version}");
+    let (code, bad) = run_bin(&["--no-such-flag"], false);
+    assert_eq!(code, Some(1));
+    assert!(bad.contains("Unknown flag: --no-such-flag"), "{bad}");
+    let (code, missing) = run_bin(&[], true);
+    assert_eq!(code, Some(1));
+    assert!(missing.contains("TRITONAI_API_KEY"), "{missing}");
+}

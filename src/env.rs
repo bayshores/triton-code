@@ -17,9 +17,20 @@ impl Env {
         Env(pairs.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect())
     }
 
-    /// The value of `name`, when it is set.
+    /// The value of `name`, when it is set. On Windows, variable names are matched without case.
     pub fn get(&self, name: &str) -> Option<&str> {
-        self.0.get(name).map(String::as_str)
+        self.lookup(name, cfg!(windows))
+    }
+
+    /// The value of `name`, matching without ASCII case when `ignore_case` is true (as on Windows).
+    pub fn lookup(&self, name: &str, ignore_case: bool) -> Option<&str> {
+        if let Some(value) = self.0.get(name) {
+            return Some(value.as_str());
+        }
+        if !ignore_case {
+            return None;
+        }
+        self.0.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str())
     }
 
     /// The person's home folder: HOME, or USERPROFILE on Windows.

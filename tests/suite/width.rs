@@ -44,3 +44,12 @@ fn text_breaks_into_rows_of_a_width() {
     assert_eq!(wrap_text("abcdef\ngh", 4), vec!["abcd", "ef", "gh"]);
     assert!(wrap_text("", 4).is_empty());
 }
+
+#[test]
+fn clipping_handles_zero_width_and_strips_color_codes_and_wrapping_wide_chars_has_no_blank_lead() {
+    assert_eq!(clip_width("hello", 0), "");
+    let red = Theme::new(ColorDepth::TrueColor).paint(Tone::Bad, "abcdefgh");
+    assert_eq!(clip_width(&red, 5), "abcd…");
+    assert_eq!(wrap_text("日本語", 1), vec!["日", "本", "語"]);
+    assert_eq!(wrap_text("ab", 0), vec!["a", "b"]);
+}

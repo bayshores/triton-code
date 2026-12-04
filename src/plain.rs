@@ -120,4 +120,20 @@ impl Plain {
         }
         let _ = out.flush();
     }
+
+    /// Restore terminal text visibility if a hidden prompt is still open.
+    pub fn close(&mut self, out: &mut dyn Write) {
+        if std::mem::replace(&mut self.hidden, false) {
+            let _ = out.write_all(REVEAL.as_bytes());
+            let _ = out.flush();
+        }
+    }
+}
+
+impl Drop for Plain {
+    fn drop(&mut self) {
+        if self.hidden {
+            self.close(&mut std::io::stdout());
+        }
+    }
 }

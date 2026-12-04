@@ -33,10 +33,8 @@ jobs:
       - name: Format, lint, tests
         run: ./check.sh
       - name: Build the program
-        if: ${{ !cancelled() }}
-        run: cargo build --release
+        run: cargo build --release --locked
       - name: Put the npm package together
-        if: ${{ !cancelled() }}
         run: |
           kind=$(node -p 'process.platform + "-" + process.arch')
           mkdir -p "built/$kind"
@@ -44,28 +42,28 @@ jobs:
           node npm/pack.mjs built
           cd npm/out && npm pack
       - name: Install it the way a person does
-        if: ${{ !cancelled() }}
         run: |
           npm config set prefix "$RUNNER_TEMP/npm-global"
           echo "$RUNNER_TEMP/npm-global" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/npm-global/bin" >> "$GITHUB_PATH"
           npm install -g ./npm/out/triton-code-*.tgz
       - name: Start it against a stand-in gateway
-        if: ${{ !cancelled() }}
         run: |
+          set -o pipefail
           triton-code --version
           node .github/fake-gateway.mjs 8089 &
+          gateway_pid=$!
+          trap 'kill "$gateway_pid" 2>/dev/null || true' EXIT
           sleep 2
-          printf 'hi\n' | TRITONAI_API_KEY=made-up TRITON_BASE_URL=http://127.0.0.1:8089 TRITON_CODE_HOME="$RUNNER_TEMP/triton-home" triton-code --plain | tee started.txt
+          printf 'hi\n' | TRITONAI_API_KEY=made-up TRITON_BASE_URL=http://127.0.0.1:8089 TRITON_CODE_DISABLE_AUTOUPDATE=1 TRITON_CODE_HOME="$RUNNER_TEMP/triton-home" triton-code --plain | tee started.txt
           grep -q "The gateway rejected" started.txt
-          kill %1
       - name: Add an MCP server that npx starts, and list its tools
-        if: ${{ !cancelled() }}
         run: |
+          set -o pipefail
           # The folder with forward slashes; on Windows `pwd -W` gives it with its drive letter.
           server="$(pwd -W 2>/dev/null || pwd)/.github/test-mcp"
           npx --yes "$server" < /dev/null
-          printf '%s\n' "/mcp add dice npx --yes $server" | TRITONAI_API_KEY=made-up TRITON_BASE_URL=http://127.0.0.1:8089 TRITON_CODE_HOME="$RUNNER_TEMP/triton-mcp-home" triton-code --plain | tee mcp.txt
+          printf '%s\n' "/mcp add dice npx --yes $server" | TRITONAI_API_KEY=made-up TRITON_BASE_URL=http://127.0.0.1:8089 TRITON_CODE_DISABLE_AUTOUPDATE=1 TRITON_CODE_HOME="$RUNNER_TEMP/triton-mcp-home" triton-code --plain | tee mcp.txt
           grep -q "dice   1 tool: roll" mcp.txt
 
   oldest-rust:

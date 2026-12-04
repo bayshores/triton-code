@@ -2,7 +2,7 @@
 
 use triton_code::editor::{Edit, Editor, Key};
 use triton_code::env::Env;
-use triton_code::outside::{edit_outside, editor_command, without_last_newline};
+use triton_code::outside::{edit_outside, editor_command, split_command, without_last_newline};
 use triton_code::tui::View;
 
 use crate::session::said;
@@ -14,8 +14,16 @@ fn the_editor_is_visual_then_editor_then_vi_or_notepad() {
     let both = Env::of(&[("VISUAL", "nano"), ("EDITOR", "vim")]);
     assert_eq!(editor_command(&both, false), "nano");
     assert_eq!(editor_command(&Env::of(&[("VISUAL", ""), ("EDITOR", "code --wait")]), false), "code --wait");
+    assert_eq!(editor_command(&Env::of(&[("VISUAL", "   "), ("EDITOR", "code --wait")]), false), "code --wait");
+    assert_eq!(editor_command(&Env::of(&[("VISUAL", "  "), ("EDITOR", "\t")]), true), "notepad");
     assert_eq!(editor_command(&Env::of(&[]), false), "vi");
     assert_eq!(editor_command(&Env::of(&[]), true), "notepad");
+}
+
+#[test]
+fn editor_commands_keep_quoted_paths_with_spaces_whole() {
+    assert_eq!(split_command(r#""C:\Program Files\Code\code.exe" --wait"#, true), [r"C:\Program Files\Code\code.exe", "--wait"]);
+    assert_eq!(split_command("'/Applications/Sublime Text.app/subl' -w", false), ["/Applications/Sublime Text.app/subl", "-w"]);
 }
 
 #[test]

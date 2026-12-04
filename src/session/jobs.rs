@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::{Sent, Session};
 use crate::background::{Job, JobState, SHOW_LINES, decode_base64, exec_params, number_of, process_id};
-use crate::protocol::{Link, sandbox_policy};
+use crate::protocol::Link;
 
 /// The background commands of a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -16,7 +16,7 @@ pub(crate) struct Jobs {
 impl Session {
     /// /bg: list the background commands, show one's output, stop one, or start one.
     pub(crate) fn bg_command(&mut self, link: &mut dyn Link, arg: &str) {
-        let (word, rest) = arg.split_once(' ').map_or((arg, ""), |(word, rest)| (word, rest.trim()));
+        let (word, rest) = arg.split_once(char::is_whitespace).map_or((arg, ""), |(word, rest)| (word, rest.trim()));
         let number = rest.parse::<u64>().ok();
         match (word, number) {
             ("", _) => self.list_jobs(),
@@ -30,7 +30,7 @@ impl Session {
 
     fn start_job(&mut self, link: &mut dyn Link, command: &str) {
         let number = self.help.jobs.list.len() as u64 + 1;
-        let params = exec_params(command, &process_id(number), &self.setup.cwd, sandbox_policy(self.mode));
+        let params = exec_params(command, &process_id(number), &self.setup.cwd, self.job_sandbox());
         let asked = link.request("command/exec", params);
         self.sent.insert(asked, Sent::Job { number, stop: false });
         self.help.jobs.list.push(Job::new(number, command));

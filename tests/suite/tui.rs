@@ -570,3 +570,45 @@ fn a_dragged_image_file_is_attached_as_a_tag_and_other_text_is_pasted_as_it_is()
     rig.paste(" /tmp/notes.txt");
     assert_eq!(rig.tui.editor.text(), "[Image #1] /tmp/notes.txt");
 }
+
+#[test]
+fn clicking_the_input_during_history_search_cannot_corrupt_the_cursor() {
+    let mut rig = rig_view("tui-search-click", View::Fullscreen);
+    rig.tui.editor.set_history(vec!["a very long earlier command from history".to_string()]);
+    rig.key(Key::ctrl('r'));
+    let _ = rig.tui.draw(&rig.session, &ctx(rig.now), 20);
+    let row = rig.tui.on_screen().iter().position(|line| line.contains("earlier command")).expect("input row");
+    let spot = triton_code::dock::Spot { row, col: 20 };
+    rig.tui.mouse(triton_code::pointer::Mouse::Down, spot, &mut rig.session, &mut rig.link, rig.now);
+    rig.tui.mouse(triton_code::pointer::Mouse::Up, spot, &mut rig.session, &mut rig.link, rig.now);
+    rig.press(Press::Escape);
+    rig.kind("x");
+    assert_eq!(rig.tui.editor.text(), "x");
+}
+
+#[test]
+fn pasting_is_ignored_in_the_pager_and_closes_history_search() {
+    let mut rig = rig_view("tui-paste-overlay", View::Fullscreen);
+    rig.tui.editor.set_history(vec!["earlier".to_string()]);
+    rig.key(Key::ctrl('o'));
+    rig.paste("ignored");
+    assert_eq!(rig.tui.editor.text(), "");
+    rig.press(Press::Escape);
+    let _ = rig.tui.draw(&rig.session, &ctx(rig.now), 20);
+    rig.key(Key::ctrl('r'));
+    rig.paste("fresh");
+    assert_eq!(rig.tui.editor.text(), "fresh");
+    assert!(rig.lines().last().is_some_and(|line| !line.contains("search earlier")));
+}
+
+#[test]
+fn scrollback_clips_drawn_rows_to_narrow_widths() {
+    let mut rig = rig("tui-narrow-scrollback");
+    rig.kind("/");
+    let narrow = Ctx { width: 15, ..ctx(rig.now) };
+    let out = rig.tui.draw(&rig.session, &narrow, 20);
+    let body = out.split("\r\u{1b}[").next().unwrap_or("");
+    for line in body.split("\r\n") {
+        assert!(triton_code::width::text_width(line) <= 15, "overflowed: {line:?}");
+    }
+}

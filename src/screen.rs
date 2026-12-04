@@ -74,9 +74,10 @@ impl Screen {
         if self.lines.is_empty() {
             return String::new();
         }
+        let clamped = self.row.min(self.lines.len() - 1);
         self.drawn_rows = self.lines.len();
-        self.cursor_row = self.row;
-        let back = self.lines.len() - 1 - self.row.min(self.lines.len() - 1);
+        self.cursor_row = clamped;
+        let back = self.lines.len() - 1 - clamped;
         let up = if back > 0 { format!("\u{1b}[{back}A") } else { String::new() };
         let right = if self.col > 0 { format!("\u{1b}[{}C", self.col) } else { String::new() };
         format!("{}\r{up}{right}", self.lines.join("\n"))
@@ -94,6 +95,7 @@ const END: &str = "\u{1b}[?2026l";
 pub struct Painter {
     rows: Vec<String>,
     cursor: String,
+    width: usize,
 }
 
 impl Painter {
@@ -101,16 +103,18 @@ impl Painter {
     pub fn reset(&mut self) {
         self.rows.clear();
         self.cursor.clear();
+        self.width = 0;
     }
 
     /// Show a frame: one line per screen row, from the top; the cursor at
     /// (row, column), or hidden. Lines wider than the screen are cut.
     pub fn paint(&mut self, lines: &[String], cursor: Option<(usize, usize)>, width: usize) -> String {
-        let fresh = if self.rows.is_empty() { "\u{1b}[2J" } else { "" };
+        let resized = !self.rows.is_empty() && self.width != width;
+        let fresh = if self.rows.is_empty() || resized { "\u{1b}[2J" } else { "" };
         let mut changed = String::new();
         for row in 0..lines.len().max(self.rows.len()) {
             let line = lines.get(row).map_or("", String::as_str);
-            if self.rows.get(row).is_some_and(|old| old == line) {
+            if !resized && self.rows.get(row).is_some_and(|old| old == line) {
                 continue;
             }
             changed.push_str(&format!("\u{1b}[{};1H{}\u{1b}[0m\u{1b}[K", row + 1, clip_styled(line, width)));
@@ -120,6 +124,7 @@ impl Painter {
             return String::new();
         }
         self.rows = lines.to_vec();
+        self.width = width;
         self.cursor.clone_from(&place);
         format!("{BEGIN}{HIDE}{fresh}{changed}{place}{END}")
     }

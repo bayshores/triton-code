@@ -119,3 +119,15 @@ fn a_quote_gets_a_bar_and_a_link_shows_its_address_after_its_text() {
     assert_eq!(shown("see [site](https://example.com) now"), "see site (https://example.com) now");
     assert_eq!(shown("[https://a.b](https://a.b)"), "https://a.b");
 }
+
+#[test]
+fn bold_italic_links_with_underscores_and_styled_headings_keep_their_formatting() {
+    let both = style_markdown("**_hello_**", color(), None);
+    assert_eq!(strip_ansi(&both), "hello");
+    assert!(both.contains("\u{1b}[1m") && both.contains("\u{1b}[3m"), "{both:?}");
+    assert_eq!(shown("see [docs](https://example.com/_a_b_) here"), "see docs (https://example.com/_a_b_) here");
+    let heading = style_markdown("## Use `foo` now", color(), None);
+    assert!(heading.ends_with("\u{1b}[1m now\u{1b}[0m"), "{heading:?}");
+    let quote = style_markdown("> Use `foo` now", color(), None);
+    assert!(quote.ends_with("\u{1b}[3m now\u{1b}[0m"), "{quote:?}");
+}

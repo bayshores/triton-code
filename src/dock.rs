@@ -244,7 +244,7 @@ fn queued_rows(queued: &[String], room: usize, ctx: &Ctx) -> Vec<String> {
     let one_line = |text: &String| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let row = |text: &String| ctx.theme.paint(Tone::Grey, &clip_width(&format!("{SENT} {}", one_line(text)), room));
     let mut rows: Vec<String> = std::iter::once(String::new()).chain(queued.iter().map(row)).collect();
-    rows.push(ctx.theme.paint(Tone::Grey, "  queued · sends when this turn ends"));
+    rows.push(ctx.theme.paint(Tone::Grey, &clip_width("  queued · sends when this turn ends", room)));
     rows
 }
 
@@ -375,7 +375,7 @@ fn list_rows(items: &[MenuItem], span: &ListSpan, chosen: usize, room: usize, ct
     let mut rows: Vec<String> = shown.iter().enumerate().map(row).collect();
     let hidden = items.len() - shown.len();
     if hidden > 0 {
-        rows.push(ctx.theme.paint(Tone::Grey, &format!("    {hidden} more · ↑↓ to move, or keep typing")));
+        rows.push(ctx.theme.paint(Tone::Grey, &clip_width(&format!("    {hidden} more · ↑↓ to move, or keep typing"), room)));
     }
     rows
 }
@@ -404,7 +404,7 @@ pub fn layout_input(chars: &[char], width: usize, skip: usize) -> (Vec<String>, 
         }
         let wide = if character == '\n' { 0 } else { char_width(character) };
         if col + wide > room {
-            col = wrap_row(chars, index, space.take(), &mut rows, &mut spots);
+            col = wrap_row(chars, (index, wide, room), space.take(), &mut rows, &mut spots);
         }
         spots.push(Spot { row: rows.len() - 1, col });
         match character {
@@ -425,7 +425,7 @@ pub fn layout_input(chars: &[char], width: usize, skip: usize) -> (Vec<String>, 
 
 /// The row is full: start a new one. The word being typed moves down with it
 /// when the row has a space to break at. Returns the column to go on from.
-fn wrap_row(chars: &[char], index: usize, space: Option<usize>, rows: &mut Vec<String>, spots: &mut [Spot]) -> usize {
+fn wrap_row(chars: &[char], (index, wide, room): (usize, usize, usize), space: Option<usize>, rows: &mut Vec<String>, spots: &mut [Spot]) -> usize {
     let last = rows.len() - 1;
     let from = space.filter(|space| spots[*space].row == last).map_or(index, |space| space + 1);
     let moved: String = chars[from..index].iter().collect();
@@ -436,6 +436,10 @@ fn wrap_row(chars: &[char], index: usize, space: Option<usize>, rows: &mut Vec<S
     for each in from..index {
         spots[each] = Spot { row: last + 1, col };
         col += char_width(chars[each]);
+    }
+    if col + wide > room && col > 2 {
+        rows.push("  ".to_string());
+        return 2;
     }
     col
 }

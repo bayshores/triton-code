@@ -45,6 +45,7 @@ pub struct Mention {
 /// The mention being typed at the cursor. It is a word that starts with "@", or
 /// `@"` and what follows, spaces included, until the closing quote.
 pub fn mention_at(chars: &[char], cursor: usize) -> Option<Mention> {
+    let cursor = cursor.min(chars.len());
     if let Some(quoted) = quoted_start(chars, cursor) {
         return Some(Mention { start: quoted, query: chars[quoted + 2..cursor].iter().collect() });
     }
@@ -87,6 +88,7 @@ pub fn file_matches(files: &[String], query: &str) -> Vec<String> {
 /// Put the chosen path in place of the mention being typed, with a space after
 /// it. A path with a space in it goes between quotes. Returns the text and the cursor.
 pub fn fill_mention(chars: &[char], cursor: usize, path: &str) -> (Vec<char>, usize) {
+    let cursor = cursor.min(chars.len());
     let start = mention_at(chars, cursor).map_or(cursor, |mention| mention.start);
     let filled: Vec<char> = if path.contains(char::is_whitespace) { format!("@\"{path}\" ") } else { format!("@{path} ") }.chars().collect();
     let at = start + filled.len();

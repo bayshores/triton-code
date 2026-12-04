@@ -236,6 +236,7 @@ impl Tui {
         let tab = key.press == Press::Tab && !key.shift;
         if tab || (key.press == Press::Return && !key.meta) {
             self.editor.set_text(picked);
+            self.sync_vim();
         }
         tab
     }
@@ -249,6 +250,7 @@ impl Tui {
         if choose {
             let picked = &files[self.menu.min(files.len() - 1)];
             (self.editor.chars, self.editor.cursor) = fill_mention(&self.editor.chars, self.editor.cursor, picked);
+            self.sync_vim();
         }
         choose
     }
@@ -409,7 +411,8 @@ impl Tui {
         let dock = self.dock(session, ctx);
         let room = height.saturating_sub(dock.lines.len() + 1);
         let kept = &live[live.len().saturating_sub(room)..];
-        let frame = (kept.iter().chain(&dock.lines).cloned().collect::<Vec<_>>(), kept.len() + dock.row, dock.col);
+        let lines: Vec<String> = kept.iter().chain(&dock.lines).map(|row| crate::ansi::clip_styled(row, ctx.width)).collect();
+        let frame = (lines, kept.len() + dock.row, dock.col.min(ctx.width.saturating_sub(1)));
         if printed.is_empty() && self.drawn.as_ref() == Some(&frame) {
             return String::new();
         }

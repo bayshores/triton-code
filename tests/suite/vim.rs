@@ -216,3 +216,34 @@ fn in_the_interface_normal_mode_edits_and_return_sends_then_typing_starts_again(
     rig.kind("ab");
     assert_eq!(rig.tui.editor.text(), "ab", "after sending, typing is back in insert mode");
 }
+
+#[test]
+fn x_on_an_empty_line_keeps_the_line_break_and_normal_mode_edits_can_be_undone() {
+    let (mut editor, mut vim) = normal("a\n\nb", 2);
+    keys(&mut vim, &mut editor, "x");
+    assert_eq!(state(&editor), ("a\n\nb".to_string(), 2));
+    let (mut editor, mut vim) = normal("one two", 6);
+    vim.apply(Key::ctrl('w'), &mut editor);
+    assert_eq!(editor.text(), "one o");
+    keys(&mut vim, &mut editor, "u");
+    assert_eq!(editor.text(), "one two");
+    editor.set_text("hello");
+    keys(&mut vim, &mut editor, "h");
+    assert_eq!(editor.cursor, 3, "external set_text settles normal-mode cursor");
+}
+
+#[test]
+fn switching_chats_resets_vim_undo_so_text_does_not_leak_between_chats() {
+    let mut rig = rig_view("vim-chat-undo", View::Scrollback);
+    rig.kind("/vim");
+    rig.press(Press::Return);
+    rig.kind("main secret");
+    rig.press(Press::Escape);
+    rig.kind("x");
+    rig.teammate();
+    let id = rig.session.agents()[0].id;
+    rig.tui.open_chat(Some(id), &rig.session);
+    rig.press(Press::Escape);
+    rig.kind("u");
+    assert_eq!(rig.tui.editor.text(), "");
+}

@@ -1,6 +1,6 @@
 //! The time of day, without a time library.
 
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Milliseconds since 1970.
@@ -12,9 +12,9 @@ pub fn now_ms() -> u64 {
 /// or PowerShell on Windows); 0 when that fails.
 pub fn utc_offset() -> i64 {
     let asked = if cfg!(windows) {
-        Command::new("powershell").args(["-NoProfile", "-Command", "Get-Date -Format zzz"]).output().ok()
+        Command::new("powershell").args(["-NoProfile", "-InputFormat", "None", "-Command", "Get-Date -Format zzz"]).stdin(Stdio::null()).output().ok()
     } else {
-        Command::new("date").arg("+%z").output().ok()
+        Command::new("date").arg("+%z").stdin(Stdio::null()).output().ok()
     };
     asked.and_then(|output| parse_offset(String::from_utf8_lossy(&output.stdout).trim())).unwrap_or(0)
 }

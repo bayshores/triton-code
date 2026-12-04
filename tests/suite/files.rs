@@ -51,4 +51,7 @@ fn the_chosen_path_replaces_the_mention_and_a_path_with_a_space_is_quoted() {
     assert_eq!((filled.iter().collect::<String>(), cursor), ("open @src/main.rs  please".to_string(), 18));
     let (quoted, _) = fill_mention(&chars("@no"), 3, "my notes.txt");
     assert_eq!(quoted.iter().collect::<String>(), "@\"my notes.txt\" ");
+    assert_eq!(mention_at(&chars("@ma"), 99), Some(Mention { start: 0, query: "ma".to_string() }));
+    let (clamped, at) = fill_mention(&chars("@ma"), 99, "main.rs");
+    assert_eq!((clamped.iter().collect::<String>(), at), ("@main.rs ".to_string(), 9));
 }

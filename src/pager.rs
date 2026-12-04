@@ -49,13 +49,19 @@ fn settle(pager: &mut Pager, total: usize, page: usize) {
 /// The screen: rows from `top`, a rule, then the line of keys. The match is in
 /// the accent color. `size` is (columns, rows).
 pub fn pager_frame(rows: &[String], pager: &mut Pager, size: (usize, usize), theme: &Theme) -> Vec<String> {
+    if size.1 == 0 {
+        return Vec::new();
+    }
     let page = pager_page(size.1);
     settle(pager, rows.len(), page);
     let shown = |(index, row): (usize, &String)| if Some(pager.top + index) == pager.hit { theme.paint(Tone::Accent, &strip_ansi(row)) } else { row.clone() };
-    let mut lines: Vec<String> = rows.iter().skip(pager.top).take(page).enumerate().map(shown).collect();
-    lines.resize(page, String::new());
+    let body = size.1.saturating_sub(FOOT_ROWS);
+    let mut lines: Vec<String> = rows.iter().skip(pager.top).take(body).enumerate().map(shown).collect();
+    lines.resize(body, String::new());
     let width = size.0.max(20);
-    lines.push(theme.paint(Tone::Rule, &"─".repeat(width)));
+    if size.1 >= FOOT_ROWS {
+        lines.push(theme.paint(Tone::Rule, &"─".repeat(width)));
+    }
     lines.push(theme.paint(Tone::Grey, &foot_line(rows, pager, width)));
     lines
 }

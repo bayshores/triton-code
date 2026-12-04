@@ -475,3 +475,156 @@ fn update_asks_the_interface_to_look_now_and_says_each_step() {
     session.line(&mut link, "/status");
     assert!(said(&session).contains(&format!("update:       {} · not checked yet", env!("CARGO_PKG_VERSION"))), "{}", said(&session));
 }
+
+#[test]
+fn agent_form_keeps_owner_across_fields_and_releases_waiting_lines_when_typed_ends() {
+    let (mut session, mut link) = (Session::new(Setup { team: true, ..setup("session-form-owner", Mode::Supervised, true) }), FakeLink::default());
+    session.open(&mut link, "0.1.0", None, false);
+    answer(&mut session, &mut link, 2, json!({ "thread": { "id": "t1" } }));
+    session.line(&mut link, "go");
+    notice(&mut session, &mut link, "turn/started", json!({ "threadId": "t1", "turn": { "id": "u1" } }));
+    session.line(&mut link, "queued");
+    let start = json!({ "threadId": "t1", "turnId": "u1", "callId": "c1", "tool": "start_teammate", "arguments": { "name": "ada", "task": "work" } });
+    session.incoming(&mut link, Incoming::Ask { id: json!(5), method: "item/tool/call".to_string(), params: start });
+    answer(&mut session, &mut link, 4, json!({ "thread": { "id": "m1" } }));
+    let schema = json!({ "type": "object", "required": ["a", "b"], "properties": { "a": { "type": "string" }, "b": { "type": "string" } } });
+    let ask = json!({ "threadId": "m1", "serverName": "srv", "mode": "form", "message": "fill", "requestedSchema": schema });
+    session.incoming(&mut link, Incoming::Ask { id: json!(9), method: "mcpServer/elicitation/request".to_string(), params: ask });
+    session.line(&mut link, "");
+    assert!(session.asking().is_some_and(|card| card.title.contains(" · agent ada")));
+    session.line(&mut link, "one");
+    assert!(session.asking().is_some_and(|card| card.title.contains(" · agent ada")));
+    notice(&mut session, &mut link, "turn/completed", json!({ "threadId": "t1", "turn": { "id": "u1", "status": "completed" } }));
+    assert!(session.asking().is_some() && session.waiting() == 1);
+    session.line(&mut link, "two");
+    assert!(session.asking().is_none() && session.waiting() == 0);
+    assert_eq!(link.requests.last().expect("queued turn").1["input"][0]["text"], "queued");
+}
+
+#[test]
+fn picture_refusal_holds_waiting_lines_and_first_turn_reset_retells_folders() {
+    let (mut session, mut link) = open("session-pic-wait", Mode::Auto);
+    session.add_folder("/docs".to_string());
+    session.line(&mut link, "look at pic");
+    notice(&mut session, &mut link, "turn/started", json!({ "turn": { "id": "u1" } }));
+    session.line(&mut link, "next msg");
+    notice(&mut session, &mut link, "item/completed", json!({ "turnId": "u1", "item": { "type": "imageView", "id": "v1", "path": "/work/a.png" } }));
+    let err = json!({ "message": "function_call_output only supports text" });
+    notice(&mut session, &mut link, "turn/completed", json!({ "turn": { "id": "u1", "status": "failed", "error": err } }));
+    assert!(session.asking().is_some() && !session.busy && session.waiting() == 1);
+    session.answer(&mut link, 0);
+    let open_id = link.requests.len() as u64;
+    answer(&mut session, &mut link, open_id, json!({ "thread": { "id": "t2" } }));
+    let last = &link.requests.last().expect("released turn").1;
+    assert_eq!((&last["threadId"], &last["input"][0]["text"]), (&json!("t2"), &json!("next msg")));
+    assert!(last["input"][1]["text"].as_str().is_some_and(|text| text.starts_with(triton_code::protocol::FOLDERS_NOTE)));
+}
+
+#[test]
+fn team_waits_for_in_flight_fork_and_keeps_added_folders() {
+    let (mut session, mut link) = (Session::new(Setup { team: true, ..setup("session-team-fork", Mode::Edits, true) }), FakeLink::default());
+    session.add_folder("/docs".to_string());
+    session.open(&mut link, "0.1.0", None, false);
+    answer(&mut session, &mut link, 2, json!({ "thread": { "id": "t1" } }));
+    session.line(&mut link, "go");
+    let start = json!({ "threadId": "t1", "turnId": "u1", "callId": "c1", "tool": "start_teammate", "arguments": { "name": "ada", "task": "work" } });
+    session.incoming(&mut link, Incoming::Ask { id: json!(5), method: "item/tool/call".to_string(), params: start });
+    answer(&mut session, &mut link, 4, json!({ "thread": { "id": "m1" } }));
+    assert_eq!(link.requests.last().expect("mate turn").1["sandboxPolicy"]["writableRoots"], json!(["/docs"]));
+    let send = json!({ "threadId": "m1", "turnId": "mu1", "callId": "c2", "tool": "send_team_message", "arguments": { "to": "lead", "message": "hi" } });
+    session.incoming(&mut link, Incoming::Ask { id: json!(6), method: "item/tool/call".to_string(), params: send });
+    assert_eq!(link.requests.last().expect("lead join").1["sandboxPolicy"]["writableRoots"], json!(["/docs"]));
+    notice(&mut session, &mut link, "turn/completed", json!({ "threadId": "t1", "turn": { "id": "u1", "status": "completed" } }));
+    session.line(&mut link, "/fork");
+    let fork_id = link.requests.len() as u64;
+    notice(&mut session, &mut link, "turn/completed", json!({ "threadId": "m1", "turn": { "id": "mu1", "status": "completed" } }));
+    assert_eq!(link.requests.len() as u64, fork_id, "team message waits while thread/fork is in flight");
+    answer(&mut session, &mut link, fork_id, json!({ "thread": { "id": "t2" } }));
+    assert_eq!(link.requests.last().expect("woken fork").1["threadId"], "t2");
+}
+
+#[test]
+fn bg_keeps_added_folders_and_splits_subcommands_on_tabs() {
+    let (mut session, mut link) = open("session-bg-folders", Mode::Edits);
+    session.add_folder("/docs".to_string());
+    session.line(&mut link, "/bg echo hi");
+    assert_eq!(link.requests.last().expect("bg exec").1["sandboxPolicy"]["writableRoots"], json!(["/docs"]));
+    let before = link.requests.len();
+    session.line(&mut link, "/bg show\t1");
+    assert_eq!(link.requests.len(), before);
+    assert!(said(&session).contains("Background command 1 (running): echo hi"));
+}
+
+#[test]
+fn late_interrupt_failure_does_not_clear_busy_for_the_next_turn() {
+    let (mut session, mut link) = open("session-late-err", Mode::Supervised);
+    session.line(&mut link, "first");
+    notice(&mut session, &mut link, "turn/started", json!({ "turn": { "id": "u1" } }));
+    assert!(session.stop(&mut link));
+    notice(&mut session, &mut link, "turn/completed", json!({ "turn": { "id": "u1", "status": "interrupted" } }));
+    session.line(&mut link, "second");
+    session.line(&mut link, "third");
+    session.incoming(&mut link, Incoming::Answer { id: 4, outcome: Err("already ended".to_string()) });
+    assert!(session.busy && session.waiting() == 1 && link.requests.len() == 5);
+}
+
+#[test]
+fn resume_forgets_old_helper_runs_and_rewind_guards_must_wait() {
+    let (mut session, mut link) = open("session-resume-guard", Mode::Auto);
+    session.line(&mut link, "go");
+    notice(&mut session, &mut link, "turn/started", json!({ "turn": { "id": "u1" } }));
+    let run = json!({ "threadId": "t1", "turnId": "u1", "callId": "c1", "tool": "run_agent", "arguments": { "agent": "general", "task": "count" } });
+    session.incoming(&mut link, Incoming::Ask { id: json!(9), method: "item/tool/call".to_string(), params: run });
+    answer(&mut session, &mut link, 4, json!({ "thread": { "id": "h1" } }));
+    notice(&mut session, &mut link, "turn/completed", json!({ "threadId": "t1", "turn": { "id": "u1", "status": "completed" } }));
+    session.line(&mut link, "/resume old-1");
+    let resume_id = link.requests.len() as u64;
+    answer(&mut session, &mut link, resume_id, json!({ "thread": { "id": "old-1", "turns": [] } }));
+    notice(&mut session, &mut link, "turn/completed", json!({ "threadId": "h1", "turn": { "id": "hu1", "status": "completed" } }));
+    assert!(link.replies.is_empty());
+    session.line(&mut link, "/fork");
+    session.rewind();
+    assert!(session.asking().is_none() && said(&session).contains("/rewind works between turns."));
+}
+
+#[test]
+fn blind_model_config_and_deduped_images_apply_to_agents() {
+    let (mut session, mut link) = (Session::new(Setup { team: true, ..setup("session-agent-img", Mode::Auto, true) }), FakeLink::default());
+    let mut patch = triton_code::config::Settings::new();
+    patch.insert("noToolPictures".to_string(), json!(["api-glm-5.3"]));
+    triton_code::config::write_settings(&session.setup().config.home, patch).expect("settings");
+    session.open(&mut link, "0.1.0", None, false);
+    answer(&mut session, &mut link, 2, json!({ "thread": { "id": "t1" } }));
+    let start = json!({ "threadId": "t1", "turnId": "u1", "callId": "c1", "tool": "start_teammate", "arguments": { "name": "ada", "task": "work" } });
+    session.incoming(&mut link, Incoming::Ask { id: json!(5), method: "item/tool/call".to_string(), params: start });
+    assert_eq!(link.requests.last().expect("mate start").1["config"], json!({ "features": { "view_image": false } }));
+    answer(&mut session, &mut link, 3, json!({ "thread": { "id": "m1" } }));
+    let (a, b) = (session.attach_image("/tmp/a.png".into()), session.attach_image("/tmp/b.png".into()));
+    let id = session.agents()[0].id;
+    session.tell_agent(&mut link, id, &format!("{a} vs {b} vs {a}"));
+    let inputs = link.requests.last().expect("mate turn").1["input"].as_array().expect("inputs");
+    assert_eq!(inputs.len(), 3);
+    assert_eq!((&inputs[1]["path"], &inputs[2]["path"]), (&json!("/tmp/a.png"), &json!("/tmp/b.png")));
+}
+
+#[test]
+fn review_sets_word_and_checkpoint_and_init_runs_turn_prep() {
+    let (mut session, mut link) = open("session-review-init", Mode::Auto);
+    session.add_folder("/docs".to_string());
+    session.line(&mut link, "/review");
+    play(&mut session, &mut link, "review", "turn/completed");
+    let end = session.log.entries.iter().rev().find_map(|entry| if let Item::End { word, .. } = &entry.item { Some(word.as_str()) } else { None });
+    assert!(end.is_some_and(|word| !word.is_empty()), "{end:?}");
+    assert_eq!(session.log.points.list.len(), 1);
+    session.line(&mut link, "/init");
+    notice(&mut session, &mut link, "turn/started", json!({ "turn": { "id": "u2" } }));
+    notice(&mut session, &mut link, "turn/completed", json!({ "turn": { "id": "u2", "status": "completed" } }));
+    session.line(&mut link, "/rewind");
+    session.answer(&mut link, 0);
+    session.answer(&mut link, 0);
+    let revert_id = link.requests.len() as u64;
+    answer(&mut session, &mut link, revert_id, json!({}));
+    session.line(&mut link, "/init");
+    let last = &link.requests.last().expect("init turn").1;
+    assert!(last["input"][1]["text"].as_str().is_some_and(|text| text.starts_with(triton_code::protocol::FOLDERS_NOTE)));
+}

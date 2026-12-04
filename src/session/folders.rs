@@ -2,11 +2,11 @@
 //! Measured on codex 0.169.0: a folder in the `writableRoots` of a `workspaceWrite`
 //! sandbox can be written by a command that runs without a question.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::Session;
 use crate::paths::real_folder;
-use crate::protocol::add_folders;
+use crate::protocol::{add_folders, sandbox_policy};
 
 impl Session {
     /// Let the agent also work in this folder, given in its real form, from the next message on.
@@ -37,5 +37,14 @@ impl Session {
     pub(super) fn with_folders(&mut self, params: &mut Value) {
         add_folders(params, &self.threads.folders, !self.threads.told);
         self.threads.told = true;
+    }
+
+    /// A sandbox policy for `mode` that also lets commands write in the added folders.
+    pub(super) fn job_sandbox(&self) -> Value {
+        let mut policy = sandbox_policy(self.mode);
+        if !self.threads.folders.is_empty() && policy["type"] == "workspaceWrite" {
+            policy["writableRoots"] = json!(self.threads.folders);
+        }
+        policy
     }
 }

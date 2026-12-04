@@ -111,7 +111,7 @@ pub fn command_card(params: &Value) -> Card {
             Some("accept") => ("Yes".to_string(), Answer::Once),
             Some("acceptForSession") => ("Yes, and don't ask again for this command in this session".to_string(), Answer::Session),
             Some(_) => continue,
-            None if decision.get("acceptWithExecpolicyAmendment").is_none() => continue,
+            None if made.always.is_some() || decision.get("acceptWithExecpolicyAmendment").is_none() => continue,
             None => (format!("Yes, and don't ask again for commands that start with {}", amendment_text(decision)), Answer::Always),
         };
         made.always = if answer == Answer::Always { Some(decision.clone()) } else { made.always };
@@ -142,7 +142,7 @@ pub fn change_card(files: &[FileChange], params: &Value, cwd: Option<&str>, home
     let shown = Shown { cwd, home, room: 400, all: false };
     let target = step_argument(&Step::new("", act, ""), &shown);
     let subject = match files {
-        [only] => only.path.rsplit('/').next().unwrap_or_default().to_string(),
+        [only] => only.path.rsplit(['/', '\\']).next().unwrap_or_default().to_string(),
         _ => count(files.len(), "file"),
     };
     let title = if files.len() == 1 { format!("{name} file") } else { "Change files".to_string() };

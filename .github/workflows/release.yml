@@ -10,11 +10,29 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  verify:
+    name: Verify before release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must match Cargo.toml and CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
+          awk -v head="## $version" '$0 == head {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          grep -q '^- ' notes.md
+      - name: Install the Rust version named in rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Format, lint, tests
+        run: ./check.sh
+
   build:
     name: Build (${{ matrix.kind }})
+    needs: verify
     strategy:
       fail-fast: false
       matrix:
@@ -40,7 +58,7 @@ jobs:
       - name: Install the Rust version named in rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - run: rustup target add ${{ matrix.target }}
-      - run: cargo build --release --target ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Keep the program
         run: |
           mkdir -p "built/${{ matrix.kind }}"
@@ -54,8 +72,8 @@ jobs:
     name: Package
     needs: build
     runs-on: ubuntu-latest
-    env:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -82,10 +100,18 @@ jobs:
           # The notes are this version's section of CHANGELOG.md; Triton Code shows
           # their "- " lines once, on the first start of the new version.
           awk -v head="## ${GITHUB_REF_NAME#v}" '$0 == head {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          grep -q '^- ' notes.md
           printf '\nInstall or update: `npm install -g https://github.com/%s/releases/latest/download/triton-code.tgz`\n' "$GITHUB_REPOSITORY" >> notes.md
           gh release create "$GITHUB_REF_NAME" triton-code.tgz --title "Triton Code $GITHUB_REF_NAME" --notes-file notes.md
       - name: Publish to npm, when the repository has an NPM_TOKEN secret
-        if: startsWith(github.ref, 'refs/tags/v') && env.NPM_TOKEN != ''
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          if [ -z "${NPM_TOKEN:-}" ]; then
+            echo "NPM_TOKEN secret is not set; skipping npm publish."
+            exit 0
+          fi
           echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > "$HOME/.npmrc"
+          chmod 600 "$HOME/.npmrc"
           cd npm/out && npm publish --access public

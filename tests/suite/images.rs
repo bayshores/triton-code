@@ -41,6 +41,7 @@ fn tags_are_numbered_found_and_removed_whole() {
     assert_eq!(tagged_numbers("[Image #1] and [Image #3] but not [Image #x] or [Image #2"), [1, 3]);
     let chars: Vec<char> = "look [Image #12]".chars().collect();
     assert_eq!(tag_before(&chars, chars.len()), 11);
+    assert_eq!(tag_before(&chars, chars.len() + 5), 11);
     assert_eq!(tag_before(&chars, chars.len() - 1), 0);
     assert_eq!(tag_before(&"x]".chars().collect::<Vec<_>>(), 2), 0);
 }

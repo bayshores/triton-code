@@ -70,3 +70,10 @@ fn a_plugin_cannot_take_the_name_of_a_command_of_triton_code() {
     assert_eq!(help_line("/commit [message]", "Create a commit"), "/commit [message] create a commit");
     assert_eq!(help_line("/jot", "Write a note"), "/jot             write a note");
 }
+
+#[test]
+fn commands_split_on_any_whitespace_and_plugin_alias_counts_as_a_command() {
+    assert_eq!(parse_command("/review\ncheck auth"), Some(Command { name: "review".to_string(), arg: "check auth".to_string() }));
+    assert_eq!(parse_command("/model\tapi-glm-5.3"), Some(Command { name: "model".to_string(), arg: "api-glm-5.3".to_string() }));
+    assert!(is_command("/plugin") && is_command("/plugin\tlist"));
+}

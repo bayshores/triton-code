@@ -37,12 +37,14 @@ shows what is new in it once. `/release-notes` shows that again.
   step in the conversation. It installs even when automatic updates are off.
 - `/status` shows the running version, what the last look found and when, and how
   updates come.
-- `triton-code update` does the same as `/update` from a shell.
+- `triton-code update` does the same as `/update` from a shell (on macOS and
+  Linux it installs; on Windows it prints the `npm install -g` command to run).
 - To turn the background install off, set `TRITON_CODE_DISABLE_AUTOUPDATE=1` or
   put `"autoUpdates": false` in `~/.triton-code/triton.json`. Triton Code then
   only says when a newer version is out.
-- On Windows a running program cannot be replaced, so Triton Code only says when
-  a newer version is out: close it, then run `triton-code update`.
+- On Windows a running program cannot be replaced, so Triton Code (including
+  `triton-code update`) only tells you when a newer version is out: close
+  Triton Code, then run the `npm install -g` command from [Install](#install).
 - What npm printed during the last install is in `~/.triton-code/update.log`.
 
 ## Your key
@@ -80,7 +82,7 @@ Other ways to start:
 | Command | What it does |
 |---|---|
 | `triton-code -C <dir>` | work in `<dir>` |
-| `triton-code -p "say hi"` | one turn, print the answer, exit |
+| `triton-code -p "say hi"` | one turn, print the answer, exit (defaults to `supervised` mode unless `--mode` is given) |
 | `triton-code -p "say hi" --output-format json` | the same, printed as one JSON object at the end: `result` (the last answer), `status`, `duration_ms`, `tokens`, `thread_id`, `refused` (actions that needed approval) |
 | `triton-code -p "say hi" --output-format stream-json` | each engine notice as one JSON line as it arrives, then that same object |
 | `triton-code --continue` | continue the most recent conversation in this folder |

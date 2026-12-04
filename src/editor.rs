@@ -136,6 +136,7 @@ impl Editor {
     /// Put an earlier draft on the line, away from the earlier inputs.
     pub fn put_draft(&mut self, (chars, cursor): (Vec<char>, usize)) {
         self.recall = self.history.len();
+        let cursor = cursor.min(chars.len());
         (self.chars, self.cursor) = (chars, cursor);
     }
 
@@ -165,12 +166,14 @@ impl Editor {
 
     /// Put pasted text in: nothing in it is a command, and line breaks stay.
     pub fn paste(&mut self, text: &str) {
+        self.cursor = self.cursor.min(self.chars.len());
         let clean = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "  ");
         self.insert(&clean.chars().filter(|character| *character == '\n' || is_printable(*character)).collect::<String>());
     }
 
     /// Apply one key.
     pub fn apply_key(&mut self, key: Key) -> Edit {
+        self.cursor = self.cursor.min(self.chars.len());
         if key.ctrl {
             return self.control_key(key.press);
         }

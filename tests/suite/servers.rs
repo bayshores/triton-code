@@ -56,6 +56,9 @@ fn a_value_is_never_taken_for_a_variable_and_a_name_has_no_dots() {
     let dotted = parse_servers("add my.docs node").expect_err("a dot is refused");
     assert!(dotted.contains("letters, digits, - and _"), "{dotted}");
     assert!(parse_servers("remove a/b").is_err());
+    for bad in ["logout --help", "logout -c", "remove --all", "add -x node"] {
+        assert!(parse_servers(bad).is_err_and(|error| error.contains("cannot be a server's name")), "{bad}");
+    }
 }
 
 #[test]

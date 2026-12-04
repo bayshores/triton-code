@@ -10,9 +10,12 @@ pub fn display_path(path: &str, cwd: Option<&str>, home: &str) -> String {
     if !Path::new(path).has_root() {
         return path.to_string();
     }
-    if let Some(inside) = cwd.and_then(|cwd| Path::new(path).strip_prefix(cwd).ok()) {
+    if let Some(inside) = cwd.filter(|cwd| !cwd.is_empty()).and_then(|cwd| Path::new(path).strip_prefix(cwd).ok()) {
         let inside = inside.to_string_lossy();
         return if inside.is_empty() { ".".to_string() } else { inside.into_owned() };
+    }
+    if home.is_empty() {
+        return path.to_string();
     }
     match Path::new(path).strip_prefix(home) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
@@ -38,9 +41,12 @@ pub fn plain_path(path: &str) -> &str {
 /// The real form of a folder typed by the user: found from `cwd`, or from `home`
 /// when it starts with `~`. The error says, in words, why it is not a folder.
 pub fn real_folder(asked: &str, cwd: &str, home: &str) -> Result<String, String> {
-    let typed = match asked.strip_prefix('~') {
-        Some(rest) => Path::new(home).join(rest.trim_start_matches(['/', '\\'])),
-        None => Path::new(cwd).join(asked),
+    let typed = if asked == "~" {
+        Path::new(home).to_path_buf()
+    } else if let Some(rest) = asked.strip_prefix("~/").or_else(|| asked.strip_prefix("~\\")) {
+        Path::new(home).join(rest.trim_start_matches(['/', '\\']))
+    } else {
+        Path::new(cwd).join(asked)
     };
     let real = std::fs::canonicalize(&typed).map_err(|_| format!("There is no folder {asked}."))?;
     if !real.is_dir() {

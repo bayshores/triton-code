@@ -21,14 +21,70 @@ pub fn add_binding(text: &str) -> Option<String> {
     if text.contains("\"shift+enter\"") {
         return None;
     }
-    let (Some(open), Some(close)) = (text.find('['), text.rfind(']')) else {
-        return Some(format!("{}[\n{BINDING}\n]\n", text));
+    let Some((open, close, last)) = array_bounds(text) else {
+        return Some(format!("{text}[\n{BINDING}\n]\n"));
     };
-    let inside = &text[open + 1..close];
-    Some(match inside.rfind('}') {
-        Some(last) => format!("{},\n{BINDING}{}", &text[..open + 1 + last + 1], &text[open + 1 + last + 1..]),
+    Some(match last {
+        Some(last) => format!("{},\n{BINDING}{}", &text[..last + 1], &text[last + 1..]),
         None => format!("{}\n{BINDING}\n{}", &text[..open + 1], &text[close..]),
     })
+}
+
+fn skip_string(bytes: &[u8], at: usize) -> usize {
+    let mut index = at + 1;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' {
+            index += 2;
+        } else if bytes[index] == b'"' {
+            return index + 1;
+        } else {
+            index += 1;
+        }
+    }
+    bytes.len()
+}
+
+fn skip_non_code(bytes: &[u8], at: usize) -> Option<usize> {
+    match (bytes[at], bytes.get(at + 1)) {
+        (b'"', _) => Some(skip_string(bytes, at)),
+        (b'/', Some(b'/')) => Some(bytes[at + 2..].iter().position(|byte| *byte == b'\n').map_or(bytes.len(), |n| at + 3 + n)),
+        (b'/', Some(b'*')) => Some(bytes[at + 2..].windows(2).position(|pair| pair == b"*/").map_or(bytes.len(), |n| at + 4 + n)),
+        _ => None,
+    }
+}
+
+fn array_bounds(text: &str) -> Option<(usize, usize, Option<usize>)> {
+    let (bytes, mut at) = (text.as_bytes(), 0);
+    let (mut open, mut close) = (None, None);
+    while at < bytes.len() {
+        if let Some(next) = skip_non_code(bytes, at) {
+            at = next;
+            continue;
+        }
+        match bytes[at] {
+            b'[' if open.is_none() => open = Some(at),
+            b']' => close = Some(at),
+            _ => {}
+        }
+        at += 1;
+    }
+    let (Some(open), Some(close)) = (open, close) else { return None };
+    (close > open).then(|| (open, close, last_brace(&bytes[..close], open + 1)))
+}
+
+fn last_brace(bytes: &[u8], start: usize) -> Option<usize> {
+    let (mut at, mut last) = (start, None);
+    while at < bytes.len() {
+        if let Some(next) = skip_non_code(bytes, at) {
+            at = next;
+            continue;
+        }
+        if bytes[at] == b'}' {
+            last = Some(at);
+        }
+        at += 1;
+    }
+    last
 }
 
 /// The settings folders of the VS Code family that exist on this computer.
@@ -75,7 +131,11 @@ fn setup_editors(env: &Env) -> String {
 
 fn bind_in(file: &std::path::Path) -> String {
     let shown = file.display();
-    let old = std::fs::read_to_string(file).unwrap_or_default();
+    let old = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return format!("Could not read {shown}: {error}"),
+    };
     let Some(new) = add_binding(&old) else {
         return format!("{shown} already binds Shift+Return; left as it is.");
     };

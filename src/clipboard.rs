@@ -37,5 +37,6 @@ fn pipe_to(command: &str, text: &str) -> bool {
     let child = Command::new(command).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     let Ok(mut child) = child else { return false };
     let written = child.stdin.take().is_some_and(|mut input| input.write_all(text.as_bytes()).is_ok());
-    written && child.wait().is_ok_and(|status| status.success())
+    let exited = child.wait().is_ok_and(|status| status.success());
+    written && exited
 }

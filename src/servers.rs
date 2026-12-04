@@ -94,7 +94,8 @@ pub fn server_key(name: &str) -> String {
 }
 
 fn valid_name(name: &str) -> Result<String, String> {
-    let fine = !name.is_empty() && name.chars().all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_');
+    let ok_char = |character: char| character.is_ascii_alphanumeric() || character == '-' || character == '_';
+    let fine = !name.is_empty() && !name.starts_with('-') && name.chars().all(ok_char);
     if fine { Ok(name.to_string()) } else { Err(format!("\"{name}\" cannot be a server's name: use letters, digits, - and _ only")) }
 }
 

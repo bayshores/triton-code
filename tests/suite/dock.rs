@@ -323,3 +323,17 @@ fn the_mode_row_counts_the_background_commands_that_run() {
     let with_team = dock(&DockState { background: 1, team: (0, 1), ..BASE }).lines.last().cloned().unwrap_or_default();
     assert!(with_team.starts_with("  auto · team: 1 idle · 1 in background (/bg) · shift+tab"), "{with_team}");
 }
+
+#[test]
+fn wide_characters_after_word_wrap_do_not_overflow_input_width_and_footers_are_clipped() {
+    let (rows, spots) = layout_input(&chars(" abcd😀"), 8, 0);
+    assert!(rows.iter().all(|row| triton_code::width::text_width(row) <= 7), "{rows:?}");
+    assert!(spots.iter().all(|spot| spot.col <= 7), "{spots:?}");
+    let narrow = Ctx { width: 20, ..CTX };
+    let queued = ["one".to_string()];
+    let made = build_dock(&DockState { busy: true, queued: &queued, ..BASE }, &narrow);
+    assert!(made.lines.iter().all(|row| triton_code::width::text_width(row) <= 20), "{:#?}", made.lines);
+    let slash = chars("/");
+    let listed = build_dock(&typed(&slash), &narrow);
+    assert!(listed.lines.iter().all(|row| triton_code::width::text_width(row) <= 20), "{:#?}", listed.lines);
+}

@@ -79,6 +79,9 @@ fn trust_is_written_and_taken_back_in_the_engine_s_settings() {
     let trusted = json!({ "keyPath": "hooks.state", "mergeStrategy": "upsert", "value": { KEY: { "trusted_hash": "sha256:aa/sha256:bb" } } });
     assert_eq!(trust_write(&hooks[0]), trusted);
     assert_eq!(untrust_write(&hooks[0]), json!({ "keyPath": format!("hooks.state.\"{KEY}\""), "mergeStrategy": "replace", "value": null }));
+    let mut win = hooks[0].clone();
+    win.key = r#"p@m:hooks\hooks.json:"0""#.to_string();
+    assert_eq!(untrust_write(&win)["keyPath"], r#"hooks.state."p@m:hooks\\hooks.json:\"0\"""#);
 }
 
 #[test]

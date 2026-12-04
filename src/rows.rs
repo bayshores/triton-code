@@ -1,7 +1,7 @@
 //! Each conversation item as rows of styled text, at a given width. This is
 //! where Triton Code's own look lives; the symbols come from `look`.
 
-use crate::ansi::wrap_styled;
+use crate::ansi::{clip_styled, wrap_styled};
 use crate::look::{NAME, NOTICE, SENT, STEP_CLOSE, STEP_OPEN, WAVE};
 use crate::markdown::style_markdown;
 use crate::outcome::{DiffLine, Shown, clock, count, diff_lines, format_span, format_tokens, more_lines, outcome_lines, step_argument, step_name};
@@ -138,8 +138,9 @@ pub fn item_rows(item: &Item, ctx: &Ctx) -> Vec<String> {
 
 /// The header: the trident beside the name, the model and the folder, then the notice.
 fn banner_rows(info: &BannerInfo, ctx: &Ctx) -> Vec<String> {
-    let name = format!("{} {}", ctx.paint(Tone::Bold, NAME), ctx.paint(Tone::Grey, &info.version));
-    let beside = [name, ctx.paint(Tone::Info, &info.model), ctx.paint(Tone::Grey, &clip_width(&info.folder, ctx.room(7)))];
+    let room = ctx.room(7);
+    let name = clip_styled(&format!("{} {}", ctx.paint(Tone::Bold, NAME), ctx.paint(Tone::Grey, &info.version)), room);
+    let beside = [name, ctx.paint(Tone::Info, &clip_width(&info.model, room)), ctx.paint(Tone::Grey, &clip_width(&info.folder, room))];
     let mut rows: Vec<String> = TRIDENT.iter().zip(beside).map(|(part, text)| format!("{}  {text}", ctx.paint(Tone::Accent, part))).collect();
     rows.extend(wrap_styled(NOTICE, ctx.room(0)).iter().map(|row| ctx.paint(Tone::Faint, row)));
     rows
@@ -208,7 +209,8 @@ fn state_lines(step: &Step, shown: &Shown, now: u64) -> Vec<String> {
     }
     let seconds = now.saturating_sub(step.since) / 1_000;
     let running = if seconds == 0 { "running…".to_string() } else { format!("running… {seconds}s") };
-    vec![if step.progress.is_empty() { running } else { format!("{running} · {}", step.progress) }]
+    let line = if step.progress.is_empty() { running } else { format!("{running} · {}", step.progress) };
+    vec![clip_width(&line, shown.room)]
 }
 
 /// The lines of a change that worked: numbered, put-in rows green, taken-out rows red.

@@ -7,8 +7,8 @@ use triton_code::config::Settings;
 use triton_code::env::Env;
 use triton_code::theme::Tone;
 use triton_code::update::{
-    Found, Install, Look, Release, check, footer_text, found_text, how_installed, installs_itself, is_newer, look, note_points, notes_to_show, read_release,
-    read_state, release_notes_text, update_lines, update_status, write_state,
+    Found, Install, Look, Release, acquire_lock, check, footer_text, found_text, how_installed, installs_itself, is_newer, look, note_points, notes_to_show,
+    read_release, read_state, release_notes_text, update_lines, update_status, write_state,
 };
 
 use crate::temp_dir;
@@ -204,4 +204,21 @@ fn status_says_the_version_what_is_out_and_how_updates_come() {
         "0.7.0 · 0.8.0 is installed, restart to use it (checked just now) · installs itself with npm"
     );
     assert_eq!(update_status(&home, "0.8.0", Install::Source, true, 60_000), "0.8.0 · the newest (checked just now) · built from source");
+}
+
+#[test]
+fn the_install_lock_excludes_others_keeps_fresh_empty_locks_and_releases_on_drop() {
+    let home = temp_dir("update-lock");
+    let held = acquire_lock(&home, 1_000).expect("first acquires lock");
+    assert!(acquire_lock(&home, 2_000).is_none(), "second cannot take active lock");
+    drop(held);
+    assert!(!home.join("update.lock").exists(), "dropping removes lock");
+    std::fs::write(home.join("update.lock"), "").expect("fresh empty lock");
+    assert!(acquire_lock(&home, 3_000).is_none(), "fresh empty lock is not deleted");
+    std::fs::write(home.join("update.lock"), "1000").expect("stale lock");
+    let taken = acquire_lock(&home, 1_000 + 11 * 60_000).expect("stale lock is taken over");
+    drop(taken);
+    write_state(&home, &json!({ "checked": 1 }));
+    let temps: Vec<_> = std::fs::read_dir(&home).expect("dir").flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
+    assert!(temps.is_empty(), "atomic write leaves no temp files");
 }

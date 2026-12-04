@@ -37,6 +37,7 @@ and `cargo test`. All three must pass with no warning.
 
 ## Releasing
 
-1. Set `version` in `Cargo.toml`.
-2. Commit, then `git tag v<version>` and push the tag.
-3. The Release workflow builds for six kinds of computer and publishes the npm package file.
+1. Set `version` in `Cargo.toml` (use strict semver patch ordering — after `0.8.21`, the next version must be `0.8.22` or higher, never `0.8.3`, or auto-updates treat it as older).
+2. Add a `## <version>` section with `- ` bullet lines to `CHANGELOG.md` and run `./check.sh` (which also updates `Cargo.lock`).
+3. Commit, then `git tag v<version>` and push the tag.
+4. The Release workflow verifies the tag, changelog, and `./check.sh`, builds for six kinds of computer, and publishes the npm package file.

@@ -216,7 +216,7 @@ impl Session {
         self.say(done);
         self.customs_changed();
         let loading = link.request("config/mcpServer/reload", json!({}));
-        self.sent.insert(loading, Sent::Other("Loading the MCP servers"));
+        self.sent.insert(loading, Sent::Notice("Loading the MCP servers"));
         let listing = link.request("skills/list", json!({ "cwds": [self.setup.cwd], "forceReload": true }));
         self.sent.insert(listing, Sent::Skills);
     }

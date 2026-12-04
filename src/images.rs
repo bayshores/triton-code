@@ -20,7 +20,7 @@ pub fn tagged_numbers(text: &str) -> Vec<usize> {
 
 /// How many characters before `cursor` make one whole tag; 0 when none ends there.
 pub fn tag_before(chars: &[char], cursor: usize) -> usize {
-    let before: String = chars[..cursor].iter().collect();
+    let before: String = chars[..cursor.min(chars.len())].iter().collect();
     let Some(start) = before.rfind("[Image #") else { return 0 };
     let tag = &before[start..];
     let number = tag.strip_prefix("[Image #").and_then(|rest| rest.strip_suffix(']'));
@@ -60,10 +60,10 @@ fn words(text: &str) -> Vec<String> {
 pub fn clipboard_image(file: &Path) -> bool {
     let target = file.to_string_lossy().into_owned();
     let saved = if cfg!(target_os = "macos") {
-        run("osascript", &mac_script(&target))
+        run("osascript", &mac_script(&target), None)
     } else if cfg!(windows) {
-        let script = format!("$i = Get-Clipboard -Format Image; if ($i) {{ $i.Save('{}') }} else {{ exit 1 }}", target.replace('\'', "''"));
-        run("powershell", &["-NoProfile".to_string(), "-Command".to_string(), script])
+        let script = "$i = Get-Clipboard -Format Image; if ($i) { $i.Save($env:TRITON_CLIPBOARD_FILE) } else { exit 1 }";
+        run("powershell", &["-NoProfile".to_string(), "-Command".to_string(), script.to_string()], Some(("TRITON_CLIPBOARD_FILE", &target)))
     } else {
         save_output("wl-paste", &["--type", "image/png"], file) || save_output("xclip", &["-selection", "clipboard", "-t", "image/png", "-o"], file)
     };
@@ -72,21 +72,30 @@ pub fn clipboard_image(file: &Path) -> bool {
 
 fn mac_script(target: &str) -> Vec<String> {
     let lines = [
-        format!("set f to open for access POSIX file \"{}\" with write permission", target.replace('"', "\\\"")),
-        "try".to_string(),
-        "write (the clipboard as «class PNGf») to f".to_string(),
-        "on error".to_string(),
-        "close access f".to_string(),
-        "error number 1".to_string(),
-        "end try".to_string(),
-        "close access f".to_string(),
+        "on run argv",
+        "set f to open for access POSIX file (item 1 of argv) with write permission",
+        "set eof f to 0",
+        "try",
+        "write (the clipboard as «class PNGf») to f",
+        "on error",
+        "close access f",
+        "error number 1",
+        "end try",
+        "close access f",
+        "end run",
     ];
-    lines.into_iter().flat_map(|line| ["-e".to_string(), line]).collect()
+    let mut args: Vec<String> = lines.into_iter().flat_map(|line| ["-e".to_string(), line.to_string()]).collect();
+    args.extend(["--".to_string(), target.to_string()]);
+    args
 }
 
-fn run(program: &str, args: &[String]) -> bool {
-    let status = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    status.is_ok_and(|status| status.success())
+fn run(program: &str, args: &[String], extra_env: Option<(&str, &str)>) -> bool {
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Some((key, value)) = extra_env {
+        command.env(key, value);
+    }
+    command.status().is_ok_and(|status| status.success())
 }
 
 fn save_output(program: &str, args: &[&str], file: &Path) -> bool {

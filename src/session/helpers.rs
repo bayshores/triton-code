@@ -12,7 +12,7 @@ use crate::custom::Helper;
 use crate::levels::{self, LEVELS, Pick, Wish, helper_models, models_line};
 use crate::outcome::count;
 use crate::paths::clip_end;
-use crate::protocol::{Link, refusal, thread_start, turn_start};
+use crate::protocol::{Link, add_folders, refusal, thread_start, turn_start};
 use crate::report::usage_text;
 use crate::team::{self, State, is_tool};
 use crate::transcript::{Act, Outcome, Step};
@@ -314,7 +314,7 @@ impl Session {
 
     /// Open a conversation for each helper that waits, while fewer than three helpers and teammates are at work.
     pub(super) fn pump(&mut self, link: &mut dyn Link) {
-        let (cwd, mode) = (self.setup.cwd.clone(), self.mode);
+        let (cwd, mode, blind) = (self.setup.cwd.clone(), self.mode, self.blind_models());
         let mut working = self.working_agents();
         for run in self.help.runs.iter_mut().filter(|run| !run.started && !run.stopped) {
             if working >= LIMIT {
@@ -323,6 +323,9 @@ impl Session {
             }
             let mut params = thread_start(&cwd, mode, &run.instructions());
             params["ephemeral"] = json!(true);
+            if blind.contains(&run.pick.model) {
+                params["config"] = super::pictures::without_tool();
+            }
             self.sent.insert(link.request("thread/start", params), Sent::Helper { step: run.step.clone(), turn: false });
             self.log.change(&run.step, |shown| shown.progress.clear());
             (run.started, working) = (true, working + 1);
@@ -350,11 +353,15 @@ impl Session {
         };
         let run = &mut self.help.runs[index];
         run.thread = Some(thread.to_string());
-        let mut params = turn_start(thread, run.first_message(), self.mode, &run.pick.model, run.pick.effort.as_deref());
+        let (own, first, step) = (run.call.is_none(), run.first_message().to_string(), run.step.clone());
+        let mut params = turn_start(thread, &first, self.mode, &run.pick.model, run.pick.effort.as_deref());
         // A helper answers with a report, also in plan mode, where it can only read.
         params["collaborationMode"]["mode"] = json!("default");
-        self.sent.insert(link.request("turn/start", params), Sent::Helper { step: run.step.clone(), turn: true });
-        let step = run.step.clone();
+        add_folders(&mut params, &self.threads.folders, false);
+        if own {
+            self.attach_images(&mut params, &first);
+        }
+        self.sent.insert(link.request("turn/start", params), Sent::Helper { step: step.clone(), turn: true });
         self.helper_began(&step, thread);
     }
 

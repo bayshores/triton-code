@@ -3,7 +3,7 @@
 //! line it prints is shown in the row under the input, colors kept. It runs on
 //! its own thread, so a slow command never holds up drawing.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -26,6 +26,9 @@ const GAP_MS: u64 = 3_000;
 
 /// Without a change, it runs again after this long.
 const REFRESH_MS: u64 = 30_000;
+
+/// The most bytes read from a status line command's output.
+const MAX_BYTES: u64 = 8_192;
 
 /// The facts the command is given.
 #[derive(Clone, Copy, Debug)]
@@ -70,9 +73,63 @@ pub fn status_command(home: &Path) -> Option<String> {
     settings.get("statusLine").and_then(|value| value.as_str()).filter(|command| !command.trim().is_empty()).map(str::to_string)
 }
 
+/// Length in bytes of a CSI SGR code (`\x1b[0-9;]*m`) at the start of `text`, or 0.
+fn sgr_len(text: &str) -> usize {
+    let Some(after) = text.strip_prefix("\u{1b}[") else { return 0 };
+    let numbers = after.bytes().take_while(|byte| byte.is_ascii_digit() || *byte == b';').count();
+    if after[numbers..].starts_with('m') { numbers + 3 } else { 0 }
+}
+
+/// Bytes to skip after `\x1b` for a non-SGR escape sequence (CSI, OSC, or 2-byte ESC).
+fn skip_escape(after: &str) -> usize {
+    if let Some(csi) = after.strip_prefix('[') {
+        let params = csi.bytes().take_while(|byte| (0x20..=0x3f).contains(byte)).count();
+        let end = usize::from(csi.as_bytes().get(params).is_some_and(|byte| (0x40..=0x7e).contains(byte)));
+        return 1 + params + end;
+    }
+    if let Some(osc) = after.strip_prefix(']') {
+        let bel = osc.find('\x07').map(|at| at + 1);
+        let st = osc.find("\u{1b}\\").map(|at| at + 2);
+        let end = match (bel, st) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => osc.len(),
+        };
+        return 1 + end;
+    }
+    after.chars().next().map_or(0, char::len_utf8)
+}
+
+/// Keep printable characters and CSI SGR color codes; strip other escapes and control chars.
+fn sanitize_sgr(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(character) = rest.chars().next() {
+        if character == '\u{1b}' {
+            let sgr = sgr_len(rest);
+            if sgr > 0 {
+                out.push_str(&rest[..sgr]);
+                rest = &rest[sgr..];
+            } else {
+                rest = &rest[1 + skip_escape(&rest[1..])..];
+            }
+            continue;
+        }
+        if character == '\t' {
+            out.push(' ');
+        } else if !character.is_control() {
+            out.push(character);
+        }
+        rest = &rest[character.len_utf8()..];
+    }
+    out
+}
+
 /// The first line of what the command printed; none when it is empty.
 pub fn first_line(text: &str) -> Option<String> {
-    text.lines().next().map(|line| line.trim_end_matches('\r').to_string()).filter(|line| !line.trim().is_empty())
+    let raw = text.lines().next()?;
+    let clean = sanitize_sgr(raw.trim_end_matches('\r'));
+    (!crate::theme::strip_ansi(&clean).trim().is_empty()).then_some(clean)
 }
 
 /// Run `command` in `cwd` with `input` on its input: the first line it printed,
@@ -85,12 +142,14 @@ pub fn run_status_line(command: &str, cwd: &str, input: &str, timeout: Duration)
         // A command that does not read its input may end first; that is no failure.
         let _ = stdin.write_all(input.as_bytes());
     }
-    let mut stdout = child.stdout.take()?;
+    let stdout = child.stdout.take()?;
     let (sender, printed) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stdout.read_to_string(&mut text);
-        let _ = sender.send(text);
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        let _ = reader.by_ref().take(MAX_BYTES).read_until(b'\n', &mut buf);
+        let _ = sender.send(String::from_utf8_lossy(&buf).into_owned());
+        let _ = std::io::copy(&mut reader, &mut std::io::sink());
     });
     let deadline = Instant::now() + timeout;
     let status = wait_until(&mut child, deadline)?;

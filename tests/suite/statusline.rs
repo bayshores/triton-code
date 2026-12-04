@@ -52,6 +52,19 @@ fn only_the_first_line_is_shown_and_an_empty_one_is_nothing() {
 }
 
 #[test]
+fn non_sgr_escapes_and_control_characters_are_stripped_while_colors_stay() {
+    let raw = "\u{1b}[2J\u{1b}[32mok\u{1b}[0m\u{1b}[?25l\u{1b}]8;;https://example.com\x07link\u{1b}]8;;\u{1b}\\\t\r\x07end";
+    assert_eq!(first_line(raw).as_deref(), Some("\u{1b}[32mok\u{1b}[0mlink end"));
+    assert_eq!(first_line("\u{1b}[2J\u{1b}[32m   \u{1b}[0m"), None);
+}
+
+#[test]
+fn a_failing_command_shows_nothing_on_every_platform() {
+    let folder = temp_dir("statusline-fail");
+    assert_eq!(run_status_line("exit 1", &folder.to_string_lossy(), "{}", Duration::from_secs(5)), None);
+}
+
+#[test]
 fn it_runs_in_the_working_folder_and_prints_what_it_read() {
     let folder = temp_dir("statusline-run");
     let shown = run_status_line("echo hello", &folder.to_string_lossy(), "{}", Duration::from_secs(5));

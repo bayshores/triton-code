@@ -23,6 +23,11 @@ fn a_styled_line_wraps_between_words_when_a_row_has_a_space() {
 fn cutting_keeps_the_first_row() {
     assert_eq!(clip_styled(&format!("{RED}abcdef{OFF}"), 3), format!("{RED}abc{OFF}"));
     assert_eq!(clip_styled("ab", 3), "ab");
+    assert_eq!(clip_styled("hello superlongword", 14), "hello superlon");
+    assert_eq!(clip_styled(&format!("{RED}hello superlongword{OFF}"), 10), format!("{RED}hello supe{OFF}"));
+    assert_eq!(clip_styled("abc", 0), "");
+    assert_eq!(clip_styled("日本語", 1), "");
+    assert_eq!(clip_styled(&format!("{RED}日本語{OFF}"), 1), "");
 }
 
 #[test]

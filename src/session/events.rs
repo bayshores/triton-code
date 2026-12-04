@@ -88,6 +88,7 @@ impl Session {
             | Sent::Turn { .. }
             | Sent::Job { .. }
             | Sent::Team(_)
+            | Sent::Notice(_)
             | Sent::Reports
             | Sent::Other(_) => {}
         }
@@ -97,7 +98,7 @@ impl Session {
     fn refused_request(&mut self, link: &mut dyn Link, sent: Sent, reason: &str) {
         match sent {
             Sent::Skills | Sent::Extend(_) | Sent::Helper { .. } | Sent::Mate { .. } | Sent::Turn { .. } | Sent::Job { .. } => {}
-            Sent::Team(what) => self.fail(what, reason),
+            Sent::Team(what) | Sent::Notice(what) => self.fail(what, reason),
             // The message that follows them still runs.
             Sent::Reports => self.fail("Adding the helper agent's report", reason),
             Sent::Open { resumed: true } => {
@@ -220,7 +221,7 @@ impl Session {
         }
     }
 
-    /// A turn is over: a fresh plan is put to the user, else the lines that waited are sent.
+    /// A turn is over: clean up turn state and put a fresh plan to the user.
     pub(super) fn turn_ended(&mut self, link: &mut dyn Link) {
         // A stopped shell command says so itself; a stopped turn would end without a word.
         if std::mem::take(&mut self.stopping) && !self.shell {
@@ -239,9 +240,8 @@ impl Session {
             }
         }
         if std::mem::take(&mut self.plan.fresh) && self.mode == Mode::Plan && !self.feed.failed {
-            return self.plan_arrived(link);
+            self.plan_arrived(link);
         }
-        self.release(link);
     }
 
     /// The text of the newest note, where a failed turn's reason was put.

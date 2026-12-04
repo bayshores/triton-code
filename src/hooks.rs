@@ -150,7 +150,8 @@ pub fn trust_write(hook: &Hook) -> Value {
 
 /// What is written to the engine's settings to stop trusting a hook.
 pub fn untrust_write(hook: &Hook) -> Value {
-    json!({ "keyPath": format!("hooks.state.\"{}\"", hook.key), "mergeStrategy": "replace", "value": null })
+    let quoted = Value::from(hook.key.as_str());
+    json!({ "keyPath": format!("hooks.state.{quoted}"), "mergeStrategy": "replace", "value": null })
 }
 
 /// What is said when a hook has run, from the engine's `hook/completed`

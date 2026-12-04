@@ -7,10 +7,11 @@ use std::process::{Command, Stdio};
 use crate::env::Env;
 
 /// True for an address a browser opens: it starts with `http://` or
-/// `https://`, has something after that, and holds no space or control character.
+/// `https://`, has something after that, and holds no space, control, or unsafe URI character.
 pub fn is_web(address: &str) -> bool {
     let rest = address.strip_prefix("https://").or_else(|| address.strip_prefix("http://"));
-    rest.is_some_and(|rest| !rest.is_empty()) && !address.chars().any(|character| character.is_whitespace() || character.is_control())
+    let bad = |character: char| character.is_whitespace() || character.is_control() || matches!(character, '"' | '<' | '>' | '`' | '\\');
+    rest.is_some_and(|rest| !rest.is_empty()) && !address.chars().any(bad)
 }
 
 /// The program that opens `address` on this kind of `system` ("macos",

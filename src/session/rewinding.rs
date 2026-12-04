@@ -2,7 +2,7 @@
 //! engine's revert, and the files put back. Each message the user sends is a
 //! checkpoint; before the agent changes a file, what it held is kept with it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
@@ -55,14 +55,15 @@ fn first_line(said: &str) -> String {
 }
 
 /// The file changes of a `fileChange` item, a moved file's new place as a file that is added.
-fn changes(item: &Value, cwd: &str) -> Vec<Change> {
+fn changes(item: &Value, cwd: &str) -> Vec<(Change, Option<PathBuf>)> {
     let path = |name: &str| Path::new(cwd).join(name);
     let mut found = Vec::new();
     for change in item["changes"].as_array().into_iter().flatten() {
         let kind = text(&change["kind"], "type").to_string();
-        found.push(Change { path: path(text(change, "path")), kind, diff: text(change, "diff").to_string() });
-        if let Some(moved) = change["kind"]["move_path"].as_str() {
-            found.push(Change { path: path(moved), kind: "add".to_string(), diff: String::new() });
+        let moved = change["kind"]["move_path"].as_str().map(path);
+        found.push((Change { path: path(text(change, "path")), kind, diff: text(change, "diff").to_string() }, moved.clone()));
+        if let Some(moved) = moved {
+            found.push((Change { path: moved, kind: "add".to_string(), diff: String::new() }, None));
         }
     }
     found
@@ -92,10 +93,10 @@ impl Session {
             return;
         }
         let turn = text(params, "turnId");
-        for change in changes(item, &self.setup.cwd) {
+        for (change, moved) in changes(item, &self.setup.cwd) {
             match method {
                 "item/started" => self.log.points.before(turn, &change.path),
-                "item/completed" if item["status"] == "completed" => self.log.points.settle(turn, &change),
+                "item/completed" if item["status"] == "completed" => self.log.points.settle_moved(turn, &change, moved.as_deref()),
                 _ => {}
             }
         }
@@ -103,6 +104,9 @@ impl Session {
 
     /// Esc twice on an empty input, or /rewind: ask which message to go back to.
     pub fn rewind(&mut self) {
+        if self.must_wait() {
+            return self.say("/rewind works between turns. Press esc to stop this one first.");
+        }
         if self.log.points.list.is_empty() {
             return self.say("No message to go back to yet.");
         }
@@ -178,6 +182,7 @@ impl Session {
         let restored = code.then(|| self.log.points.restore(index));
         self.log.cut(point.row);
         self.log.points.cut(index);
+        self.threads.told = false;
         self.effects.push(Effect::Fill(point.said));
         self.note("Went back to before your message. It is in the input, to change and send again.");
         if let Some(restored) = restored {

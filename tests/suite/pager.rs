@@ -105,3 +105,12 @@ fn an_agent_s_conversation_says_whose_it_is() {
     let frame = pager_frame(&rows(3), &mut pager, (60, 10), &PLAIN);
     assert_eq!(frame[9], "  Agent ada · q closes · / searches");
 }
+
+#[test]
+fn a_tiny_terminal_never_gets_more_rows_than_its_height() {
+    let rows = rows(10);
+    for height in 0..=3 {
+        let frame = pager_frame(&rows, &mut Pager::default(), (40, height), &PLAIN);
+        assert!(frame.len() <= height, "height {height}: {frame:?}");
+    }
+}

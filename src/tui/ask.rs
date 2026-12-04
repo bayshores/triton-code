@@ -227,6 +227,10 @@ impl Tui {
     /// clipboard that holds only a picture) attaches that picture.
     pub fn paste(&mut self, text: &str, session: &mut Session, now: u64) {
         self.sync(session, now);
+        if self.pager.is_some() {
+            return;
+        }
+        self.search = None;
         (self.menu, self.menu_off) = (0, false);
         if let Some(editor) = self.typed_line(session, now) {
             return editor.paste(text);
@@ -241,6 +245,7 @@ impl Tui {
         for path in images {
             self.editor.paste(&session.attach_image(path));
         }
+        self.sync_vim();
         self.hold(now);
     }
 
@@ -248,15 +253,19 @@ impl Tui {
     pub(super) fn paste_image(&mut self, session: &mut Session, now: u64) {
         if let Some(tag) = session.paste_clipboard_image() {
             self.editor.paste(&tag);
+            self.sync_vim();
             self.hold(now);
         }
     }
 
     /// A click in an input: the cursor goes there.
     pub(super) fn place_cursor(&mut self, cursor: usize) {
-        match self.dialog.as_mut() {
-            Some(dialog) => dialog.editor().cursor = cursor,
-            None => self.editor.cursor = cursor,
+        if let Some(dialog) = self.dialog.as_mut() {
+            let editor = dialog.editor();
+            editor.cursor = cursor.min(editor.chars.len());
+        } else if self.search.is_none() {
+            self.editor.cursor = cursor.min(self.editor.chars.len());
+            self.sync_vim();
         }
     }
 

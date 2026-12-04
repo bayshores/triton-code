@@ -67,8 +67,7 @@ impl Session {
             }
             "init" => {
                 let prompt = prompt_for(command).unwrap_or_default();
-                self.mark_message();
-                self.start_turn(link, &prompt);
+                self.send_shown(link, &prompt);
             }
             "resume" => self.resume_command(link, &command.arg),
             "clear" => self.clear_command(link),
@@ -261,22 +260,25 @@ impl Session {
 
     /// /clear: a new conversation; the old one leaves the screen.
     fn clear_command(&mut self, link: &mut dyn Link) {
-        self.halt_runs(link, true);
-        self.forget_runs();
         self.start_over(link);
         self.fresh(link);
         self.note("Fresh conversation started.");
     }
 
-    /// Leave the conversation: its agents end with it.
-    fn start_over(&mut self, link: &mut dyn Link) {
+    /// Stop and drop every agent and reset per-conversation state without clearing the log.
+    pub(crate) fn reset_state(&mut self, link: &mut dyn Link) {
+        self.halt_runs(link, true);
+        self.forget_runs();
         self.end_agents(link);
-        self.help.reports.clear();
-        self.log.clear();
         self.thread = None;
         (self.threads.name, self.threads.told) = (None, false);
         self.plan = super::planning::Plan::default();
-        self.feed.tokens = 0;
-        self.feed.context = None;
+        (self.feed.tokens, self.feed.context) = (0, None);
+    }
+
+    /// Leave the conversation: its agents end with it.
+    fn start_over(&mut self, link: &mut dyn Link) {
+        self.reset_state(link);
+        self.log.clear();
     }
 }

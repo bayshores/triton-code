@@ -24,6 +24,7 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(path.join(out, "vendor"), { recursive: true });
 
 cpSync(path.join(here, "bin"), path.join(out, "bin"), { recursive: true });
+chmodSync(path.join(out, "bin", "triton-code.js"), 0o755);
 cpSync(path.join(root, "README.md"), path.join(out, "README.md"));
 cpSync(path.join(root, "LICENSE"), path.join(out, "LICENSE"));
 

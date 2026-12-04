@@ -123,7 +123,7 @@ fn preview_rows(card: &Card, room: usize, ctx: &Ctx) -> Vec<String> {
     let rows: Vec<String> = match card.kind {
         CardKind::Plan => Vec::new(),
         CardKind::Change => change_preview(&card.files, ctx),
-        _ => card.body.iter().take(card.body.len() - usize::from(card.left_out > 0)).flat_map(|row| body_rows(row, room)).collect(),
+        _ => card.body.iter().take(card.body.len().saturating_sub(usize::from(card.left_out > 0))).flat_map(|row| body_rows(row, room)).collect(),
     };
     rows.into_iter().map(|row| format!(" {row}")).collect()
 }
@@ -138,8 +138,9 @@ fn body_rows(row: &str, room: usize) -> Vec<String> {
 /// one wraps under its own text, and what there is to say about it follows in grey.
 pub(crate) fn answer_rows((mark, label): (&str, &str), detail: &str, index: usize, chosen: bool, room: usize, ctx: &Ctx) -> Vec<String> {
     let theme = &ctx.theme;
-    let indent = " ".repeat(6 + mark.len());
-    let wide = room.saturating_sub(7 + mark.len()).max(10);
+    let digits = (index + 1).to_string().len();
+    let indent = " ".repeat(5 + digits + mark.len());
+    let wide = room.saturating_sub(6 + digits + mark.len()).max(10);
     let lit = |text: &str| if chosen { theme.paint(Tone::Info, text) } else { text.to_string() };
     let number = theme.paint(Tone::Grey, &format!("{}.", index + 1));
     let first = |text: &str| format!(" {} {number} {}", lit(if chosen { POINTER } else { " " }), lit(&format!("{mark}{text}")));
@@ -241,7 +242,9 @@ fn window(sizes: &[usize], chosen: usize, room: usize) -> (usize, usize) {
 /// The parts as one block of rows, with the places of the answers and of the cursor.
 fn assemble(parts: Parts, chosen: usize, shown: (usize, usize), room: (usize, usize), ctx: &Ctx) -> Dock {
     let mut lines = parts.head;
-    lines.extend(preview_block(parts.above, parts.left_out, room.1, ctx));
+    let above = preview_block(parts.above, parts.left_out, room.1, ctx);
+    let below_room = room.1.saturating_sub(above.len());
+    lines.extend(above);
     lines.extend(parts.question);
     let (mut dock, hidden) = (Dock::default(), parts.answers.len() - (shown.1 - shown.0));
     for (row, mut rows) in parts.answers.into_iter().enumerate().take(shown.1).skip(shown.0) {
@@ -252,7 +255,7 @@ fn assemble(parts: Parts, chosen: usize, shown: (usize, usize), room: (usize, us
             rows.drain(..skip.min(rows.len()));
             rows.truncate(room.0.max(1));
             (dock.row, dock.col) = (top + parts.cursor.0 - skip, parts.cursor.1);
-            dock.input = parts.input.clone().map_or_else(Default::default, |spots| (top.saturating_sub(skip), spots));
+            dock.input = parts.input.clone().map_or_else(Default::default, |spots| (top, visible_spots(spots, skip, rows.len())));
         }
         if parts.input.is_none() {
             dock.answers.push(Area { top, count: rows.len(), row });
@@ -262,9 +265,18 @@ fn assemble(parts: Parts, chosen: usize, shown: (usize, usize), room: (usize, us
     if hidden > 0 && room.0 > shown_rows(&dock) {
         lines.push(ctx.theme.paint(Tone::Grey, &clip_width(&format!("   {hidden} more · ↑↓ to see them"), ctx.width.max(20))));
     }
-    lines.extend(preview_block(parts.below, 0, room.1, ctx));
+    lines.extend(preview_block(parts.below, 0, below_room, ctx));
     lines.extend(parts.foot);
     Dock { lines, ..dock }
+}
+
+/// Shift input spots to the visible rows kept after scrolling past `skip` rows.
+fn visible_spots(spots: Vec<Spot>, skip: usize, kept: usize) -> Vec<Spot> {
+    let map = |spot: Spot| {
+        let row = spot.row.checked_sub(skip).filter(|row| *row < kept).unwrap_or(usize::MAX);
+        Spot { row, col: spot.col }
+    };
+    spots.into_iter().map(map).collect()
 }
 
 /// How many rows the answers shown take.

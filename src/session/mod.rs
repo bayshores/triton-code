@@ -114,6 +114,8 @@ pub(crate) enum Sent {
     Fork { from: String },
     /// A background command with this number: the one that runs it, or (`stop`) the one that stops it.
     Job { number: u64, stop: bool },
+    /// A request that does not start a turn and matters only when it fails; the words name it.
+    Notice(&'static str),
     /// Anything else; the words name it when it fails.
     Other(&'static str),
 }
@@ -302,14 +304,16 @@ impl Session {
         }
     }
 
+    /// True while a request that lists, reverts or forks conversations is in flight.
+    pub(crate) fn thread_changing(&self) -> bool {
+        self.sent.values().any(|sent| matches!(sent, Sent::Threads | Sent::Rewind { .. } | Sent::Fork { .. } | Sent::Unpictured { .. }))
+    }
+
     /// True while a line for the engine cannot be sent: a turn runs, no
     /// conversation is open yet, or the list of conversations, or an answer
     /// to `/mcp` or `/plugins`, is on its way.
     pub fn must_wait(&self) -> bool {
-        self.busy
-            || self.thread.is_none()
-            || self.extending()
-            || self.sent.values().any(|sent| matches!(sent, Sent::Threads | Sent::Rewind { .. } | Sent::Fork { .. } | Sent::Unpictured { .. }))
+        self.busy || self.thread.is_none() || self.extending() || self.thread_changing()
     }
 
     /// True while a step of `/mcp` or `/plugins` waits for the engine's answer, or a logout runs.
@@ -334,8 +338,13 @@ impl Session {
 
     /// Start a turn. `shown` is what the conversation shows, `text` what the model gets.
     pub(crate) fn send(&mut self, link: &mut dyn Link, shown: &str, text: &str) {
-        self.heard();
         self.log.user(shown);
+        self.send_shown(link, text);
+    }
+
+    /// Start a turn whose user line is already in the conversation.
+    pub(crate) fn send_shown(&mut self, link: &mut dyn Link, text: &str) {
+        self.heard();
         self.plan.nudged = false;
         self.mark_message();
         self.hand_over_aside(link);
@@ -343,11 +352,16 @@ impl Session {
         self.start_turn(link, &text);
     }
 
+    /// Pick this turn's working word and mirror its past form into the feed.
+    pub(super) fn pick_turn_word(&mut self) {
+        self.word = pick_word(&self.setup.words, (self.log.now % 1_000) as f64 / 1_000.0).clone();
+        self.feed.word = self.word.done.clone();
+    }
+
     /// Start a turn with `text`, which the conversation already shows in some form.
     pub(crate) fn start_turn(&mut self, link: &mut dyn Link, text: &str) {
         let Some(thread) = self.thread.clone() else { return };
-        self.word = pick_word(&self.setup.words, (self.log.now % 1_000) as f64 / 1_000.0).clone();
-        self.feed.word = self.word.done.clone();
+        self.pick_turn_word();
         self.hand_over_reports(link, &thread);
         let effort = levels::sent(&self.model, self.effort.as_deref());
         let mut params = turn_start(&thread, text, self.mode, &self.model, effort);
@@ -369,10 +383,14 @@ impl Session {
     }
 
     /// Each `[Image #n]` in the message sends that picture along with it.
-    fn attach_images(&self, params: &mut Value, text: &str) {
-        let mut numbers = tagged_numbers(text);
-        numbers.dedup();
-        for path in numbers.iter().filter_map(|number| number.checked_sub(1).and_then(|at| self.images.get(at))) {
+    pub(super) fn attach_images(&self, params: &mut Value, text: &str) {
+        let mut seen = Vec::new();
+        for number in tagged_numbers(text) {
+            if !seen.contains(&number) {
+                seen.push(number);
+            }
+        }
+        for path in seen.iter().filter_map(|number| number.checked_sub(1).and_then(|at| self.images.get(at))) {
             let input = json!({ "type": "localImage", "path": path.to_string_lossy() });
             params["input"].as_array_mut().into_iter().for_each(|items| items.push(input.clone()));
         }
@@ -430,7 +448,7 @@ impl Session {
         let running = self.thread.clone().zip(self.feed.turn.clone()).filter(|_| self.busy);
         let Some((thread, turn)) = running else { return self.busy || helpers };
         let asked = link.request("turn/interrupt", json!({ "threadId": thread, "turnId": turn }));
-        self.sent.insert(asked, Sent::Other("Stopping the turn"));
+        self.sent.insert(asked, Sent::Notice("Stopping the turn"));
         self.stopping = true;
         true
     }

@@ -14,6 +14,7 @@ use crate::rows::Ctx;
 use crate::session::{Chat, Session, shell_command};
 use crate::team::{Listed, State};
 use crate::view::Scroll;
+use crate::vim::Vim;
 
 /// What the interface holds about the chats.
 #[derive(Debug, Default)]
@@ -53,6 +54,7 @@ impl Tui {
         }
         self.close_pager();
         self.keep_draft(chat, session);
+        self.vim.iter_mut().for_each(Vim::reset);
         let owned = self.owns_screen();
         self.chats.shown = chat;
         (self.scroll, self.menu, self.menu_off, self.frame) = (Scroll::default(), 0, false, None);

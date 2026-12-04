@@ -62,6 +62,15 @@ fn a_shorter_frame_clears_the_rows_it_no_longer_has_and_a_long_line_is_cut() {
     assert!(shorter.contains("\u{1b}[2;1H\u{1b}[0m\u{1b}[K") && shorter.contains("\u{1b}[3;1H\u{1b}[0m\u{1b}[K"));
     let cut = painter.paint(&lines(&["abcdefghijklmnop"]), None, 5);
     assert!(cut.contains("\u{1b}[1;1Habcde\u{1b}[0m") || cut.contains("\u{1b}[1;1Habcd…"));
+    let narrower = painter.paint(&lines(&["abcdefghijklmnop"]), None, 3);
+    assert!(narrower.contains("\u{1b}[1;1Habc\u{1b}[0m"));
     painter.reset();
     assert!(painter.paint(&lines(&["abcdefghijklmnop"]), None, 5).contains("\u{1b}[2J"));
+}
+
+#[test]
+fn an_out_of_range_cursor_row_does_not_erase_above_the_input_area() {
+    let mut screen = Screen::default();
+    screen.draw(lines(&["top", "bottom"]), 9, 0);
+    assert_eq!(screen.draw(lines(&["only"]), 0, 0), "\r\u{1b}[1A\u{1b}[Jonly\r");
 }

@@ -26,7 +26,7 @@ pub fn refuses_tool_pictures(error: &str) -> bool {
 }
 
 /// The engine settings that turn the picture tool off.
-fn without_tool() -> Value {
+pub(super) fn without_tool() -> Value {
     json!({ "features": { "view_image": false } })
 }
 
@@ -36,13 +36,19 @@ impl Session {
         &self.setup
     }
 
+    /// The engine settings for a conversation on `model`: the picture tool is
+    /// off for a model known to refuse its pictures.
+    pub(crate) fn picture_config_for(&self, model: &str) -> Option<Value> {
+        self.blind_models().iter().any(|blind| blind == model).then(without_tool)
+    }
+
     /// The engine settings for a conversation that is opened or copied now: the picture tool is
     /// off for a model known to refuse its pictures.
     pub(crate) fn picture_config(&self) -> Option<Value> {
-        self.blind_models().contains(&self.model).then(without_tool)
+        self.picture_config_for(&self.model)
     }
 
-    fn blind_models(&self) -> Vec<String> {
+    pub(super) fn blind_models(&self) -> Vec<String> {
         let settings = read_settings(&self.setup.config.home);
         settings.get(SETTING).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
     }
@@ -54,6 +60,7 @@ impl Session {
         if params["turn"]["status"] == "failed" && refuses_tool_pictures(error) {
             self.picture_refused();
         }
+        self.release(link);
     }
 
     /// Remember the model, then ask whether to go on in a copy without the picture.
@@ -82,7 +89,7 @@ impl Session {
     pub(super) fn without_picture(&mut self, link: &mut dyn Link, index: usize) {
         let Some(thread) = self.thread.clone() else { return };
         let Some(before) = index.checked_sub(1).and_then(|at| self.log.points.list.get(at)) else {
-            self.thread = None;
+            self.reset_state(link);
             self.fresh(link);
             return self.picture_gone(index);
         };

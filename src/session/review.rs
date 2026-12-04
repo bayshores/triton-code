@@ -14,6 +14,9 @@ impl Session {
     /// /review: the uncommitted changes, or what the words ask for.
     pub(super) fn review_command(&mut self, link: &mut dyn Link, arg: &str) {
         let Some(thread) = self.thread.clone() else { return };
+        self.heard();
+        self.mark_message();
+        self.pick_turn_word();
         let target = if arg.is_empty() { json!({ "type": "uncommittedChanges" }) } else { json!({ "type": "custom", "instructions": arg }) };
         let asked = link.request("review/start", json!({ "threadId": thread, "target": target }));
         self.sent.insert(asked, Sent::Other("The review"));

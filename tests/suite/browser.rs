@@ -32,6 +32,9 @@ fn only_a_web_address_is_opened() {
         "-https://example.com",
         "https://example.com/a b",
         "https://example.com/\n",
+        "https://example.com/a\"b",
+        "https://example.com/a<b",
+        "https://example.com/a\\b",
     ] {
         assert!(!is_web(other), "{other:?} is not a web address");
     }

@@ -14,13 +14,15 @@ fn a_line_with_a_method_and_an_id_is_the_engine_asking() {
 #[test]
 fn a_line_with_only_a_method_is_a_notice() {
     let notice = Incoming::Notice { method: "turn/started".to_string(), params: json!({ "threadId": "t" }) };
-    assert_eq!(parse_incoming(r#"{"method":"turn/started","params":{"threadId":"t"}}"#), Some(notice));
+    assert_eq!(parse_incoming(r#"{"method":"turn/started","params":{"threadId":"t"}}"#), Some(notice.clone()));
+    assert_eq!(parse_incoming(r#"{"id":null,"method":"turn/started","params":{"threadId":"t"}}"#), Some(notice));
 }
 
 #[test]
 fn a_line_with_only_an_id_is_an_answer_with_a_result_or_an_error_text() {
     let good = Incoming::Answer { id: 3, outcome: Ok(json!({ "thread": { "id": "t" } })) };
-    assert_eq!(parse_incoming(r#"{"id":3,"result":{"thread":{"id":"t"}}}"#), Some(good));
+    assert_eq!(parse_incoming(r#"{"id":3,"result":{"thread":{"id":"t"}}}"#), Some(good.clone()));
+    assert_eq!(parse_incoming(r#"{"id":3,"result":{"thread":{"id":"t"}},"error":null}"#), Some(good));
     let bad = Incoming::Answer { id: 4, outcome: Err("no such thread".to_string()) };
     assert_eq!(parse_incoming(r#"{"id":4,"error":{"code":-32600,"message":"no such thread"}}"#), Some(bad));
 }

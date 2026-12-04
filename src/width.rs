@@ -63,7 +63,10 @@ pub fn wrap_words(text: &str, room: usize, indent: usize) -> String {
 
 /// Cut text to `room` columns, marking the cut; tabs count as two spaces.
 pub fn clip_width(text: &str, room: usize) -> String {
-    let flat = text.replace('\t', "  ");
+    if room == 0 {
+        return String::new();
+    }
+    let flat = strip_ansi(text).replace('\t', "  ");
     if text_width(&flat) <= room {
         return flat;
     }
@@ -91,7 +94,7 @@ pub fn wrap_text(text: &str, room: usize) -> Vec<String> {
         let mut used = 0;
         for character in line.chars() {
             let wide = char_width(character);
-            if used + wide > room {
+            if used > 0 && used + wide > room {
                 rows.push(std::mem::take(&mut row));
                 used = 0;
             }

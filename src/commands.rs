@@ -14,7 +14,7 @@ pub struct Command {
 /// Split a slash command into a lowercased name and a trimmed argument.
 pub fn parse_command(line: &str) -> Option<Command> {
     let body = line.trim().strip_prefix('/')?;
-    let (name, arg) = body.split_once(' ').unwrap_or((body, ""));
+    let (name, arg) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
     Some(Command { name: name.to_lowercase(), arg: arg.trim().to_string() })
 }
 
@@ -122,7 +122,7 @@ pub fn help_line(head: &str, about: &str) -> String {
 
 /// True when the line is one of the commands above.
 pub fn is_command(line: &str) -> bool {
-    parse_command(line).is_some_and(|command| ENTRIES.iter().any(|(name, ..)| *name == command.name))
+    parse_command(line).is_some_and(|command| is_builtin(&command.name))
 }
 
 /// True when a typed line is meant as a slash command: it starts with `/` and its

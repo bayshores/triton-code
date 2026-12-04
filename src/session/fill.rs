@@ -76,7 +76,7 @@ impl Session {
 
     /// The answer to a yes-or-no question of a server; a yes to an address opens it for a person.
     pub(crate) fn agree(&mut self, link: &mut dyn Link, (id, item): (&Value, &str), address: Option<String>, answer: Answer) {
-        self.log.asking(item, false);
+        self.logs().for_each(|log| log.asking(item, false));
         match (answer, address) {
             (Answer::No, _) => link.reply(id, json!({ "action": "decline" })),
             (_, None) => link.reply(id, form_reply(&[])),
@@ -89,20 +89,30 @@ impl Session {
         }
     }
 
+    /// Put the form's current field back at the front, keeping its agent owner and label.
+    fn push_field(&mut self, filling: Filling, owner: Option<u64>, trouble: &str) {
+        let mut ask = field_ask(filling, trouble);
+        if let Some(name) = owner.and_then(|id| self.index_of(id)).map(|index| self.agents.list[index].name.clone()) {
+            super::asks::name_card(&mut ask.card, &name);
+            ask.owner = owner;
+        }
+        self.asks.push_front(ask);
+    }
+
     /// An answer picked by number for the field a form is at.
-    pub(crate) fn fill(&mut self, link: &mut dyn Link, mut filling: Filling, answer: Answer, choice: usize) {
+    pub(crate) fn fill(&mut self, link: &mut dyn Link, mut filling: Filling, owner: Option<u64>, answer: Answer, choice: usize) {
         if answer == Answer::No {
             return self.form_done(link, &filling, json!({ "action": "cancel" }));
         }
         match pick(&filling.fields[filling.at], choice, &filling.picked) {
-            Picked::Filled(value) => self.filled(link, filling, value),
-            Picked::Trouble(trouble) => self.asks.push_front(field_ask(filling, &trouble)),
+            Picked::Filled(value) => self.filled(link, filling, owner, value),
+            Picked::Trouble(trouble) => self.push_field(filling, owner, &trouble),
             Picked::Toggled(index) => {
                 match filling.picked.iter().position(|picked| *picked == index) {
                     Some(at) => drop(filling.picked.remove(at)),
                     None => filling.picked.push(index),
                 }
-                self.asks.push_front(field_ask(filling, ""));
+                self.push_field(filling, owner, "");
             }
         }
     }
@@ -110,32 +120,34 @@ impl Session {
     /// A typed answer for the field a form is at; one that cannot be taken is asked for again.
     pub(crate) fn typed_answer(&mut self, link: &mut dyn Link, line: &str) {
         let Some(ask) = self.asks.pop_front() else { return };
+        let owner = ask.owner;
         let filling = match ask.wanted {
             Wanted::Form(filling) => filling,
             wanted => return self.asks.push_front(Ask { wanted, ..ask }),
         };
         match typed(&filling.fields[filling.at], line) {
-            Ok(value) => self.filled(link, filling, value),
-            Err(trouble) => self.asks.push_front(field_ask(filling, &trouble)),
+            Ok(value) => self.filled(link, filling, owner, value),
+            Err(trouble) => self.push_field(filling, owner, &trouble),
         }
+        self.after_answer(link);
     }
 
     /// A field is done: ask for the next, or send the form back.
-    fn filled(&mut self, link: &mut dyn Link, mut filling: Filling, value: Option<Value>) {
+    fn filled(&mut self, link: &mut dyn Link, mut filling: Filling, owner: Option<u64>, value: Option<Value>) {
         if let Some(value) = value {
             filling.filled.push((filling.fields[filling.at].name.clone(), value));
         }
         filling.at += 1;
         filling.picked.clear();
         if filling.at < filling.fields.len() {
-            return self.asks.push_front(field_ask(filling, ""));
+            return self.push_field(filling, owner, "");
         }
         let reply = form_reply(&filling.filled);
         self.form_done(link, &filling, reply);
     }
 
     fn form_done(&mut self, link: &mut dyn Link, filling: &Filling, reply: Value) {
-        self.log.asking(&filling.item, false);
+        self.logs().for_each(|log| log.asking(&filling.item, false));
         link.reply(&filling.id, reply);
     }
 }

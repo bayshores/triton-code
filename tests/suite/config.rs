@@ -15,6 +15,7 @@ fn settings(value: serde_json::Value) -> triton_code::config::Settings {
 #[test]
 fn the_base_url_loses_a_trailing_slash_and_may_not_carry_v1() {
     assert_eq!(normalize_base_url("https://x.edu/").unwrap(), "https://x.edu");
+    assert!(matches!(normalize_base_url("   "), Err(Fault::Config(_))));
     let Err(Fault::Config(text)) = normalize_base_url("https://x.edu/v1/") else { panic!("expected a config fault") };
     assert!(text.contains("TRITON_BASE_URL") && text.contains("host root"));
 }
@@ -23,6 +24,7 @@ fn the_base_url_loses_a_trailing_slash_and_may_not_carry_v1() {
 fn the_home_is_triton_code_home_or_a_folder_in_the_users_home() {
     assert_eq!(resolve_home(&Env::of(&[("TRITON_CODE_HOME", "/tmp/h"), ("HOME", "/home/x")])).to_str(), Some("/tmp/h"));
     assert_eq!(resolve_home(&Env::of(&[("HOME", "/home/x")])), std::path::Path::new("/home/x").join(".triton-code"));
+    assert_eq!(resolve_home(&Env::of(&[("TRITON_CODE_HOME", ""), ("HOME", "/home/x")])), std::path::Path::new("/home/x").join(".triton-code"));
     assert_eq!(resolve_home(&Env::of(&[("USERPROFILE", "C:\\Users\\x")])), std::path::Path::new("C:\\Users\\x").join(".triton-code"), "Windows has no HOME");
 }
 
@@ -50,6 +52,8 @@ fn a_broken_settings_file_counts_as_no_settings() {
     let home = temp_dir("broken");
     std::fs::write(home.join("triton.json"), "{ not json").unwrap();
     assert!(read_settings(&home).is_empty());
+    assert!(write_settings(&home, settings(json!({ "mode": "edits" }))).is_err());
+    assert_eq!(std::fs::read_to_string(home.join("triton.json")).unwrap(), "{ not json");
 }
 
 #[test]
@@ -91,7 +95,7 @@ fn the_effort_comes_from_the_settings_and_there_is_none_to_start_with() {
 #[test]
 fn the_config_holds_the_gateway_address_and_never_the_key() {
     let home = temp_dir("nokeykept");
-    let env = Env::of(&[("TRITON_CODE_HOME", home.to_str().unwrap()), ("TRITONAI_API_KEY", "secret-value")]);
+    let env = Env::of(&[("TRITON_CODE_HOME", home.to_str().unwrap()), ("TRITONAI_API_KEY", "secret-value"), ("TRITON_BASE_URL", "")]);
     let config = load_config(&env, &Flags::default()).unwrap();
     assert_eq!(config.base_url, "https://tritonai-api.ucsd.edu");
     assert!(!format!("{config:?}").contains("secret-value"));

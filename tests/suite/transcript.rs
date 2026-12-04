@@ -166,3 +166,17 @@ fn a_plan_is_ready_until_the_user_answers() {
     log.plan_state(PlanState::Approved);
     assert_eq!(log.entries[0].item, Item::Plan { text: "# Plan".to_string(), state: PlanState::Approved });
 }
+
+#[test]
+fn stop_clear_and_cut_reset_streamed_state() {
+    let mut log = Transcript::new(Collapse::None);
+    log.delta("part");
+    log.stop();
+    assert!(!log.end_answer());
+    log.delta("part");
+    log.clear();
+    assert!(!log.end_answer());
+    log.delta("part");
+    log.cut(0);
+    assert!(!log.end_answer());
+}
