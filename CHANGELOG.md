@@ -4,6 +4,11 @@ Each version's section becomes its release notes on GitHub. Triton Code shows
 the `- ` lines once, on the first start of that version, and `/release-notes`
 shows them again.
 
+## 0.8.23
+
+- When the bundled npm `@openai/codex` package is missing its platform binary, Triton Code now falls back to `codex` on `PATH` instead of pointing at the broken bundled copy.
+- When the engine stops unexpectedly in fullscreen mode, Triton Code now prints the error from `engine.log` and the log path after leaving the alternate screen and exits with code `1`.
+
 ## 0.8.22
 
 - `/model`, `/skills`, `/mcp`, `/plugins`, `/hooks`, `/mode`, `/effort`, `/resume`, `/tui`, and `/notify` now open an interactive picker above the input instead of printing plain text.
