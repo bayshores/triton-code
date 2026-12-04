@@ -4,7 +4,7 @@ Each version's section becomes its release notes on GitHub. Triton Code shows
 the `- ` lines once, on the first start of that version, and `/release-notes`
 shows them again.
 
-## 0.9.0
+## 0.8.22
 
 - `/model`, `/skills`, `/mcp`, `/plugins`, `/hooks`, `/mode`, `/effort`, `/resume`, `/tui`, and `/notify` now open an interactive picker above the input instead of printing plain text.
 - `/model` lets you pick a model with arrow keys and adjust thinking effort with `←` and `→` before saving.
@@ -13,6 +13,7 @@ shows them again.
 - `/plugins` has `Installed`, `Discover`, and `Marketplaces` tabs (`tab` or `←`/`→`) with `/` search to enable, disable, install, or remove plugins.
 - `/hooks` lets you trust or untrust hooks right from the list with `space` or `enter`.
 - Commands with arguments (such as `/model <name>` or `/mcp add ...`) and `--plain` mode continue to work as before.
+- Reliability and bug fixes across core, session handling, terminal rendering, updates, and packaging.
 
 ## 0.8.21
 
