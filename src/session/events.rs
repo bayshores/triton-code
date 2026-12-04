@@ -37,7 +37,23 @@ impl Session {
         self.forget_agents();
         self.log.stop();
         self.fail("The engine", "It stopped. Start triton-code again; --continue picks this conversation up.");
-        self.quit();
+        let message = self.engine_stopped_message();
+        self.quit_failed(&message);
+    }
+
+    /// What to print after leaving the terminal when the engine stopped unexpectedly.
+    fn engine_stopped_message(&self) -> String {
+        let log_path = self.setup.config.home.join("engine.log");
+        let shown_log = crate::paths::display_path(&log_path.to_string_lossy(), None, &self.setup.home);
+        let mut lines = vec!["The engine stopped unexpectedly.".to_string()];
+        if let Some(detail) = crate::engine::last_engine_error(&self.setup.config.home) {
+            lines.push(detail);
+        }
+        lines.push(format!("See {shown_log} for details."));
+        if let Some(id) = &self.thread {
+            lines.push(format!("Resume this conversation with:\ntriton-code --resume {id}"));
+        }
+        format!("{}\n", lines.join("\n"))
     }
 
     /// The answer to a request Triton sent.
@@ -113,7 +129,7 @@ impl Session {
             Sent::Open { resumed: false } if self.help.tool => self.without_tool(link),
             Sent::Newest | Sent::Open { .. } => {
                 self.fail("Opening the conversation", reason);
-                self.quit();
+                self.quit_failed(&format!("Opening the conversation failed: {reason}\n"));
             }
             Sent::Threads => self.threads_failed(link, reason),
             Sent::Rewind { .. } | Sent::Unpictured { .. } => {

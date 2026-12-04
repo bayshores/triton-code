@@ -636,3 +636,31 @@ fn review_sets_word_and_checkpoint_and_init_runs_turn_prep() {
     let last = &link.requests.last().expect("init turn").1;
     assert!(last["input"][1]["text"].as_str().is_some_and(|text| text.starts_with(triton_code::protocol::FOLDERS_NOTE)));
 }
+
+#[test]
+fn an_engine_that_stops_before_opening_a_thread_prints_its_error_and_marks_failure() {
+    let (mut session, mut link) = (Session::new(setup("session-startup-crash", Mode::Supervised, true)), FakeLink::default());
+    session.open(&mut link, "0.1.0", None, false);
+    let log = session.setup().config.home.join("engine.log");
+    std::fs::write(&log, "Error: Missing optional dependency @openai/codex-darwin-arm64.\n    at Object.<anonymous> (codex.js:116:9)\nNode.js v22.14.0\n")
+        .expect("engine log");
+    session.incoming(&mut link, Incoming::Closed);
+    assert!(session.done && session.failed && !session.busy);
+    let Some(Effect::Quit(farewell)) = session.effects.last() else { panic!("expected Quit effect") };
+    assert!(farewell.contains("The engine stopped unexpectedly."), "{farewell}");
+    assert!(farewell.contains("Error: Missing optional dependency @openai/codex-darwin-arm64."), "{farewell}");
+    assert!(farewell.contains("engine.log"), "{farewell}");
+    assert!(!farewell.contains("--resume"), "{farewell}");
+}
+
+#[test]
+fn normal_quit_is_not_marked_failed_and_engine_crash_with_thread_keeps_resume_hint() {
+    let (mut normal, mut link) = open("session-normal-quit", Mode::Supervised);
+    normal.line(&mut link, "/quit");
+    assert!(normal.done && !normal.failed);
+    let (mut crashed, mut link) = open("session-mid-crash", Mode::Supervised);
+    crashed.incoming(&mut link, Incoming::Closed);
+    assert!(crashed.done && crashed.failed);
+    let Some(Effect::Quit(farewell)) = crashed.effects.last() else { panic!("expected Quit effect") };
+    assert!(farewell.contains("The engine stopped unexpectedly.") && farewell.contains("triton-code --resume t1"), "{farewell}");
+}

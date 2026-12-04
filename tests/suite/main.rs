@@ -154,3 +154,27 @@ fn the_binary_answers_help_and_version_and_rejects_bad_flags_or_missing_key() {
     assert_eq!(code, Some(1));
     assert!(missing.contains("TRITONAI_API_KEY"), "{missing}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_crashing_engine_on_startup_prints_its_log_error_and_exits_nonzero() {
+    let home = temp_dir("bin-engine-crash");
+    let script = home.join("crash.sh");
+    let body = "#!/bin/sh\necho 'Error: Missing optional dependency @openai/codex-darwin-arm64.' >&2\necho 'Node.js v22.14.0' >&2\nexit 1\n";
+    std::fs::write(&script, body).expect("crash script");
+    for args in [&["--plain"][..], &["-p", "hi"][..]] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_triton-code"))
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .env("TRITONAI_API_KEY", "made-up")
+            .env("TRITON_CODE_HOME", &home)
+            .env("TRITON_CODE_DISABLE_AUTOUPDATE", "1")
+            .env("TRITON_CODEX_BIN", "sh")
+            .env("TRITON_CODEX_ENTRY", &script)
+            .output()
+            .expect("triton-code ran");
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {text}");
+        assert!(text.contains("Error: Missing optional dependency @openai/codex-darwin-arm64."), "{args:?}: {text}");
+    }
+}

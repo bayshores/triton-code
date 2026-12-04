@@ -12,6 +12,13 @@ use crate::protocol::Link;
 /// How long the engine waits for the login in the browser, in seconds.
 const LOGIN_SECONDS: u64 = 300;
 
+/// MCP server startup failures and logout state kept across the session.
+#[derive(Default)]
+pub(crate) struct Servers {
+    pub(crate) failed: Vec<String>,
+    pub(crate) logging_out: bool,
+}
+
 /// True when the engine's reason says the server is a program on this computer, which has no login.
 fn has_no_login(reason: &str) -> bool {
     reason.contains("only supported for streamable")
@@ -59,7 +66,7 @@ impl Session {
     pub(crate) fn login_ended(&mut self, link: &mut dyn Link, params: &Value) {
         let name = params["name"].as_str().unwrap_or_default().to_string();
         if params["success"] == true {
-            self.failed_servers.retain(|failed| *failed != name);
+            self.servers.failed.retain(|failed| *failed != name);
             let done = format!("Logged in to the MCP server {name}.");
             return self.ask_engine(link, "config/mcpServer/reload", json!({}), Step::Loaded { done });
         }
@@ -69,13 +76,13 @@ impl Session {
 
     /// /mcp logout: the engine's own command does it, so the interface runs it; lines typed meanwhile wait.
     pub(crate) fn logout(&mut self, name: &str) {
-        self.logging_out = true;
+        self.servers.logging_out = true;
         self.effects.push(Effect::Logout(name.to_string()));
     }
 
     /// What the engine's logout command printed, or why it could not run.
     pub fn logged_out(&mut self, link: &mut dyn Link, name: &str, outcome: Result<String, String>) {
-        self.logging_out = false;
+        self.servers.logging_out = false;
         match outcome {
             Ok(printed) if printed.contains("No OAuth credentials") => self.say(&format!("{name} was not logged in.")),
             Ok(_) => {

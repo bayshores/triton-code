@@ -245,7 +245,9 @@ fn one_shot(place: &Place, prompt: &str, mode: Mode, format: OutputFormat) -> Re
     let mut out = std::io::stdout();
     let word = pick_word(&own_words(), f64::from(now_ms() as u32 % 1_000) / 1_000.0).done.clone();
     let config = &place.config;
-    let mut shot = OneShot::begin(&mut engine, place.cwd, prompt, mode, &config.model, config.effort.as_deref(), &word).with_output(format, started);
+    let mut shot = OneShot::begin(&mut engine, place.cwd, prompt, mode, &config.model, config.effort.as_deref(), &word)
+        .with_output(format, started)
+        .with_home(config.home.clone());
     shot.add_folders(place.folders.clone());
     for event in inbox {
         let Event::Engine(incoming) = event else { continue };
@@ -337,7 +339,7 @@ fn plain(place: &Place, flags: &Flags) -> Result<i32, Fault> {
         plain.draw(&session, &place.ctx(), &mut out);
         if let Some(farewell) = place.carry_out(&mut session, &sender, &mut out) {
             print!("{farewell}");
-            return Ok(0);
+            return Ok(i32::from(session.failed));
         }
     }
     Ok(1)
@@ -529,7 +531,7 @@ fn live(place: &Place, flags: &Flags) -> Result<i32, Fault> {
         if let Some(farewell) = farewell {
             drop(raw);
             print!("{}{farewell}", if farewell.is_empty() { "" } else { "\n" });
-            return Ok(0);
+            return Ok(i32::from(session.failed));
         }
     }
 }

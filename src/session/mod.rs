@@ -171,6 +171,8 @@ pub struct Session {
     pub shell: bool,
     /// The session is over.
     pub done: bool,
+    /// The session ended because of a failure (such as the engine stopping).
+    pub failed: bool,
     /// The skills the engine found.
     pub skills: Vec<Skill>,
     /// This turn's working word.
@@ -185,8 +187,7 @@ pub struct Session {
     pub(crate) threads: naming::Threads,
     pub(crate) plan: planning::Plan,
     pub(crate) stopping: bool,
-    pub(crate) failed_servers: Vec<String>,
-    pub(crate) logging_out: bool,
+    pub(crate) servers: login::Servers,
     pub(crate) customs: Customs,
     pub(crate) help: helpers::Helping,
     pub(crate) agents: agents::Agents,
@@ -215,6 +216,7 @@ impl Session {
             busy: false,
             shell: false,
             done: false,
+            failed: false,
             skills: Vec::new(),
             word: pick_word(&setup.words, 0.0).clone(),
             effects: Vec::new(),
@@ -226,8 +228,7 @@ impl Session {
             threads: naming::Threads::default(),
             plan: planning::Plan::default(),
             stopping: false,
-            failed_servers: Vec::new(),
-            logging_out: false,
+            servers: login::Servers::default(),
             customs: Customs::default(),
             help: helpers::Helping::default(),
             images: Vec::new(),
@@ -322,7 +323,7 @@ impl Session {
 
     /// True while a step of `/mcp` or `/plugins` waits for the engine's answer, or a logout runs.
     pub(crate) fn extending(&self) -> bool {
-        self.logging_out || self.sent.values().any(|sent| matches!(sent, Sent::Extend(_)))
+        self.servers.logging_out || self.sent.values().any(|sent| matches!(sent, Sent::Extend(_)))
     }
 
     /// The id of the open conversation, once there is one.
@@ -495,6 +496,13 @@ impl Session {
         let farewell = self.thread.as_ref().map(|id| format!("Resume this conversation with:\ntriton-code --resume {id}\n"));
         self.done = true;
         self.effects.push(Effect::Quit(farewell.unwrap_or_default()));
+    }
+
+    /// Leave because of a failure, putting `message` on the terminal afterwards.
+    pub(crate) fn quit_failed(&mut self, message: &str) {
+        self.failed = true;
+        self.done = true;
+        self.effects.push(Effect::Quit(message.to_string()));
     }
 
     /// Text under the item above, such as a command's answer.

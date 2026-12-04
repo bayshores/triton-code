@@ -2,6 +2,7 @@
 //! Nobody is there to answer a question, so everything the engine asks is refused.
 
 use std::io::Write;
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
@@ -36,6 +37,7 @@ pub struct OneShot {
     format: OutputFormat,
     started: u64,
     thread: String,
+    home: Option<PathBuf>,
 }
 
 impl OneShot {
@@ -64,6 +66,7 @@ impl OneShot {
             format: OutputFormat::Text,
             started: 0,
             thread: String::new(),
+            home: None,
         }
     }
 
@@ -77,6 +80,11 @@ impl OneShot {
         OneShot { format, started, ..self }
     }
 
+    /// Where `engine.log` lives, so an unexpected stop can quote its error.
+    pub fn with_home(self, home: PathBuf) -> OneShot {
+        OneShot { home: Some(home), ..self }
+    }
+
     /// Act on one line from the engine; rows that are final are written to `out`.
     pub fn handle(&mut self, link: &mut dyn Link, incoming: Incoming, ctx: &Ctx, out: &mut dyn Write) -> Step {
         self.log.now = ctx.now;
@@ -85,7 +93,10 @@ impl OneShot {
             Incoming::Answer { outcome: Err(text), .. } => return self.fail(out, &text, ctx),
             Incoming::Ask { id, method, .. } => self.refuse(link, &id, &method),
             Incoming::Notice { method, params } => return self.notice(&method, &params, ctx, out),
-            Incoming::Closed => return self.fail(out, "The engine stopped before it answered.", ctx),
+            Incoming::Closed => {
+                let message = self.stopped_message();
+                return self.fail(out, &message, ctx);
+            }
             Incoming::Answer { .. } => {}
         }
         Step::Continue
@@ -136,6 +147,15 @@ impl OneShot {
     fn print(&mut self, ctx: &Ctx, out: &mut dyn Write) {
         if self.format == OutputFormat::Text {
             self.printer.flush(&self.log, ctx, out);
+        }
+    }
+
+    /// Why the engine stopped, quoting `engine.log` when it has an error line.
+    fn stopped_message(&self) -> String {
+        let base = "The engine stopped before it answered.";
+        match self.home.as_deref().and_then(crate::engine::last_engine_error) {
+            Some(detail) => format!("{base}\n{detail}"),
+            None => base.to_string(),
         }
     }
 

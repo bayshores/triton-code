@@ -31,15 +31,27 @@ const env = { ...process.env };
 dropEnvVar(env, "TRITON_CODE_INSTALL");
 env.TRITON_CODE_INSTALL = "npm";
 
+const hasCodexBinary = (codex) => {
+  try {
+    require.resolve(`@openai/codex-${folder}/package.json`, { paths: [codex] });
+    return true;
+  } catch {
+    return existsSync(path.join(codex, "vendor"));
+  }
+};
+
 // Read from process.env directly so lookup stays case-insensitive on Windows.
 const customBin = (process.env.TRITON_CODEX_BIN || "").trim();
 if (!customBin) {
+  dropEnvVar(env, "TRITON_CODEX_BIN");
+  dropEnvVar(env, "TRITON_CODEX_ENTRY");
   try {
     const codex = path.dirname(require.resolve("@openai/codex/package.json"));
-    dropEnvVar(env, "TRITON_CODEX_BIN");
-    dropEnvVar(env, "TRITON_CODEX_ENTRY");
-    env.TRITON_CODEX_BIN = process.execPath;
-    env.TRITON_CODEX_ENTRY = path.join(codex, "bin", "codex.js");
+    const entry = path.join(codex, "bin", "codex.js");
+    if (existsSync(entry) && hasCodexBinary(codex)) {
+      env.TRITON_CODEX_BIN = process.execPath;
+      env.TRITON_CODEX_ENTRY = entry;
+    }
   } catch {
     // The engine is not beside this package; the program looks for `codex` itself.
   }

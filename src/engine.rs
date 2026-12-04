@@ -2,7 +2,7 @@
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -54,6 +54,25 @@ pub fn npm_entry(env: &Env) -> Option<String> {
 /// user's own Codex setup is never read or changed.
 pub fn engine_home(config: &Config) -> PathBuf {
     config.home.join("codex")
+}
+
+/// True when a line from `engine.log` is a stack frame or footer rather than the cause.
+fn is_log_noise(line: &str) -> bool {
+    line.is_empty() || line == "^" || line.starts_with("at ") || line.starts_with("Node.js v") || line.starts_with("note: run with `RUST_BACKTRACE")
+}
+
+/// True when a line from `engine.log` states an error directly.
+fn is_error_line(line: &str) -> bool {
+    let head = line.split_whitespace().next().unwrap_or_default();
+    let lower = head.to_ascii_lowercase();
+    lower.ends_with("error:") || lower == "fatal:" || line.contains("panicked at ")
+}
+
+/// The last meaningful error line written to `engine.log`, if any.
+pub fn last_engine_error(home: &Path) -> Option<String> {
+    let text = fs::read_to_string(home.join("engine.log")).ok()?;
+    let tail: Vec<&str> = text.lines().map(str::trim).filter(|line| !is_log_noise(line)).rev().take(40).collect();
+    tail.iter().find(|line| is_error_line(line)).or_else(|| tail.first()).map(|line| (*line).to_string())
 }
 
 /// Where the engine keeps the logins of MCP servers: in a file in its own

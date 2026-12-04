@@ -268,7 +268,7 @@ impl Session {
     /// The engine says an MCP server did not start. Said once for each server.
     pub(crate) fn server_failed(&mut self, params: &Value) {
         let name = params["name"].as_str().unwrap_or_default().to_string();
-        if self.failed_servers.contains(&name) {
+        if self.servers.failed.contains(&name) {
             return;
         }
         let error = params["error"].as_str().unwrap_or("no reason was given");
@@ -278,6 +278,6 @@ impl Session {
             let reason = clip_end(error, 200);
             self.note(&format!("The MCP server {name} did not start: {reason}\n/mcp lists the servers; /mcp remove {name} removes this one."));
         }
-        self.failed_servers.push(name);
+        self.servers.failed.push(name);
     }
 }

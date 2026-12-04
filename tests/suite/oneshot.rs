@@ -187,3 +187,22 @@ fn in_json_a_failed_run_still_ends_with_the_object_and_says_why() {
     );
     assert_eq!(result["result"], "");
 }
+
+#[test]
+fn an_engine_that_stops_quotes_engine_log_when_home_is_set() {
+    let home = crate::temp_dir("oneshot-engine-log");
+    std::fs::write(
+        home.join("engine.log"),
+        "Error: Missing optional dependency @openai/codex-darwin-arm64.\n    at Object.<anonymous> (x:1:1)\nNode.js v22.14.0\n",
+    )
+    .unwrap();
+    let mut link = FakeLink::default();
+    let mut shot = OneShot::begin(&mut link, "/work", "say hi", Mode::Supervised, "api-glm-5.3", None, "Surfed").with_home(home);
+    let mut out = Vec::new();
+    assert_eq!(shot.handle(&mut link, Incoming::Closed, &CTX, &mut out), Step::Done(1));
+    let printed = String::from_utf8(out).unwrap();
+    assert!(
+        printed.contains("The engine stopped before it answered.") && printed.contains("Error: Missing optional dependency @openai/codex-darwin-arm64."),
+        "{printed}"
+    );
+}
