@@ -6,7 +6,7 @@ use triton_code::protocol::Incoming;
 
 use crate::FakeLink;
 use crate::recorded;
-use crate::session::{answer, methods, notice, open, said, setup};
+use crate::session::{answer, methods, notice, open, open_plain, said, setup};
 
 #[test]
 fn rename_sends_the_name_and_says_it_once_the_engine_took_it() {
@@ -50,7 +50,7 @@ fn the_engine_s_name_notice_and_a_resumed_conversation_give_the_name() {
 
 #[test]
 fn the_resume_list_shows_a_name_in_place_of_the_first_message() {
-    let (mut session, mut link) = open("naming-list", Mode::Auto);
+    let (mut session, mut link) = open_plain("naming-list", Mode::Auto);
     session.line(&mut link, "/resume");
     let listed = json!({ "data": [
         { "id": "a1", "name": "tide work", "preview": "fix the parser" },

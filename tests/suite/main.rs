@@ -48,6 +48,8 @@ mod oneshot;
 mod outcome;
 mod outside;
 mod pager;
+mod panel;
+mod panel_view;
 mod paths;
 mod pictures;
 mod plain;

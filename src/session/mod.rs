@@ -14,6 +14,7 @@ mod hooked;
 mod jobs;
 mod login;
 mod naming;
+mod panels;
 mod pictures;
 mod planning;
 mod review;
@@ -191,6 +192,8 @@ pub struct Session {
     pub(crate) engine: Option<String>,
     /// The attached pictures; `[Image #n]` stands for the n-th.
     pub(crate) images: Vec<PathBuf>,
+    /// Interactive panel state and full skill list.
+    pub(crate) panels: panels::Panels,
 }
 
 /// The command in a shell line ("" for a bare "!"), or `None` when the line is not one.
@@ -226,6 +229,7 @@ impl Session {
             customs: Customs::default(),
             help: helpers::Helping::default(),
             images: Vec::new(),
+            panels: panels::Panels::default(),
             agents: agents::Agents::default(),
             team: team::Team::default(),
             engine: None,

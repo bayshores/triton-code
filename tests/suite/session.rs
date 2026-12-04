@@ -20,6 +20,14 @@ pub(crate) fn setup(name: &str, mode: Mode, live: bool) -> Setup {
     Setup { config, cwd: "/work".to_string(), home: "/home/x".to_string(), utc_offset: 0, words: own_words(), live, team: false, collapse: Collapse::Looks }
 }
 
+/// A session whose conversation "t1" is open in plain mode (`live: false`).
+pub(crate) fn open_plain(name: &str, mode: Mode) -> (Session, FakeLink) {
+    let (mut session, mut link) = (Session::new(setup(name, mode, false)), FakeLink::default());
+    session.open(&mut link, "0.1.0", None, false);
+    answer(&mut session, &mut link, 2, json!({ "thread": { "id": "t1" } }));
+    (session, link)
+}
+
 /// A session whose conversation "t1" is open: request 1 listed the skills, request 2 opened it.
 pub(crate) fn open(name: &str, mode: Mode) -> (Session, FakeLink) {
     let (mut session, mut link) = (Session::new(setup(name, mode, true)), FakeLink::default());
@@ -133,7 +141,7 @@ fn a_shell_line_is_run_by_the_engine_for_a_person_and_is_a_message_for_piped_inp
 
 #[test]
 fn a_message_that_starts_with_a_skill_s_name_carries_the_skill() {
-    let (mut session, mut link) = open("session-skill", Mode::Supervised);
+    let (mut session, mut link) = open_plain("session-skill", Mode::Supervised);
     let listed = json!({ "data": [{ "skills": [
         { "name": "tide-word", "description": "Gives the tide word.", "path": "/skills/tide-word/SKILL.md", "enabled": true },
         { "name": "off", "description": "", "path": "/skills/off/SKILL.md", "enabled": false },
@@ -288,7 +296,7 @@ fn compact_and_init_go_to_the_engine_between_turns() {
 
 #[test]
 fn resume_lists_this_folder_s_conversations_and_goes_back_to_one_by_number() {
-    let (mut session, mut link) = open("session-resume", Mode::Supervised);
+    let (mut session, mut link) = open_plain("session-resume", Mode::Supervised);
     session.line(&mut link, "/resume");
     assert_eq!(link.requests[2], ("thread/list".to_string(), json!({ "cwd": "/work", "limit": 10 })));
     assert!(session.must_wait());
@@ -348,7 +356,7 @@ fn quit_copy_and_tui_are_handed_to_the_interface() {
 
 #[test]
 fn the_model_is_switched_for_the_next_message_and_the_bare_command_asks_for_the_list() {
-    let (mut session, mut link) = open("session-model", Mode::Supervised);
+    let (mut session, mut link) = open_plain("session-model", Mode::Supervised);
     session.line(&mut link, "/model");
     assert_eq!(session.effects, [Effect::ListModels]);
     session.models_listed(Ok(vec!["api-glm-5.3-flash".to_string(), "api-muse-glimmer-30b".to_string()]));
@@ -369,7 +377,7 @@ fn saved_effort(session: &Session) -> Value {
 
 #[test]
 fn the_effort_is_shown_set_saved_and_sent_with_each_message_after() {
-    let (mut session, mut link) = open("session-effort", Mode::Supervised);
+    let (mut session, mut link) = open_plain("session-effort", Mode::Supervised);
     session.line(&mut link, "/effort");
     let text = said(&session);
     assert!(text.contains("effort: default (none is sent)") && text.contains("api-glm-5.3 takes: low, high."), "{text}");

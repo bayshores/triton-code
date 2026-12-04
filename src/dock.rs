@@ -13,6 +13,8 @@ use crate::dialog::dialog_dock;
 use crate::look::{PROMPT, SENT, WAVE_FRAMES};
 use crate::modes::mode_look;
 use crate::outcome::format_tokens;
+use crate::panel::Panel;
+use crate::panel_view::panel_dock;
 use crate::paths::clip_start;
 use crate::rows::Ctx;
 use crate::team::summary;
@@ -47,6 +49,8 @@ pub struct DockState<'a> {
     pub shell: bool,
     /// The question being asked, which takes the whole area.
     pub asking: Option<&'a Card>,
+    /// The open management panel, which takes the whole area when no approval waits.
+    pub panel: Option<&'a Panel>,
     /// Which answer is selected.
     pub choice: usize,
     /// The text being typed.
@@ -191,6 +195,9 @@ pub fn build_dock(state: &DockState, ctx: &Ctx) -> Dock {
     let room = ctx.width.max(20);
     if let Some(card) = state.asking {
         return dialog_dock(card, state, room, ctx);
+    }
+    if let Some(panel) = state.panel {
+        return panel_dock(panel, state.rows, room, ctx);
     }
     let shell = state.chars.first() == Some(&'!');
     let mut lines = queued_rows(state.queued, room, ctx);

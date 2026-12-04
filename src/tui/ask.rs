@@ -228,6 +228,9 @@ impl Tui {
     pub fn paste(&mut self, text: &str, session: &mut Session, now: u64) {
         self.sync(session, now);
         (self.menu, self.menu_off) = (0, false);
+        if session.asking().is_none() && session.panel().is_some_and(|panel| panel.searching) {
+            return session.panel_paste(text);
+        }
         if let Some(editor) = self.typed_line(session, now) {
             return editor.paste(text);
         }

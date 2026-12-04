@@ -43,20 +43,58 @@ pub(crate) enum Step {
     Hooks { ask: HookAsk },
     /// A hook's trust was written; `done` is said and the hooks are listed.
     HookWritten { done: String },
+    /// Panel: MCP servers were listed; config is read next to include disabled servers.
+    PanelServers,
+    /// Panel: engine config was read after `PanelServers`.
+    PanelMcpConfig { servers: Vec<Server> },
+    /// Panel: an MCP server setting was written; reload next.
+    PanelMcpWritten { done: String },
+    /// Panel: MCP servers reloaded; refresh the panel next.
+    PanelMcpReloaded { done: String },
+    /// Panel: a skill's enabled state was written; refresh skills next.
+    PanelSkillToggled { done: String },
+    /// Panel: plugins were listed.
+    PanelPlugins,
+    /// Panel: a plugin was read before installing from the panel.
+    PanelPluginRead { name: String, market: String, path: String },
+    /// Panel: a plugin or marketplace changed; reload and refresh next.
+    PanelPluginChanged { done: String },
+    /// Panel: hooks were listed.
+    PanelHooks,
+    /// Panel: a hook's trust was written; refresh hooks next.
+    PanelHookWritten { done: String },
 }
 
 impl Step {
+    /// True when this step belongs to an interactive panel.
+    pub(crate) fn is_panel(&self) -> bool {
+        matches!(
+            self,
+            Step::PanelServers
+                | Step::PanelMcpConfig { .. }
+                | Step::PanelMcpWritten { .. }
+                | Step::PanelMcpReloaded { .. }
+                | Step::PanelSkillToggled { .. }
+                | Step::PanelPlugins
+                | Step::PanelPluginRead { .. }
+                | Step::PanelPluginChanged { .. }
+                | Step::PanelHooks
+                | Step::PanelHookWritten { .. }
+        )
+    }
+
     /// What failed, when the engine refuses this step.
     pub(crate) fn what(&self) -> &'static str {
         match self {
-            Step::Servers { .. } => "Listing the MCP servers",
-            Step::Written { .. } | Step::Loaded { .. } => "Changing the MCP servers",
-            Step::Plugins { .. } | Step::Read { .. } => "Reading the plugins",
+            Step::Servers { .. } | Step::PanelServers | Step::PanelMcpConfig { .. } => "Listing the MCP servers",
+            Step::Written { .. } | Step::Loaded { .. } | Step::PanelMcpWritten { .. } | Step::PanelMcpReloaded { .. } => "Changing the MCP servers",
+            Step::PanelSkillToggled { .. } => "Changing the skill",
+            Step::Plugins { .. } | Step::Read { .. } | Step::PanelPlugins | Step::PanelPluginRead { .. } => "Reading the plugins",
             Step::MarketAdded => "Adding the marketplace",
-            Step::Changed { .. } => "Changing the plugins",
+            Step::Changed { .. } | Step::PanelPluginChanged { .. } => "Changing the plugins",
             Step::LoginAsked { .. } => "Logging in to the MCP server",
-            Step::Hooks { .. } => "Listing the hooks",
-            Step::HookWritten { .. } => "Changing the hook",
+            Step::Hooks { .. } | Step::PanelHooks => "Listing the hooks",
+            Step::HookWritten { .. } | Step::PanelHookWritten { .. } => "Changing the hook",
         }
     }
 }
@@ -87,6 +125,7 @@ impl Session {
             Err(usage) => return self.say(&usage),
         };
         match ask {
+            ServerAsk::List if self.setup.live && arg.trim().is_empty() => self.open_mcp_panel(link),
             ServerAsk::List => self.list_servers(link, None),
             ServerAsk::Remove(name) => self.list_servers(link, Some(name)),
             ServerAsk::Login(name) => self.login(link, &name),
@@ -121,6 +160,7 @@ impl Session {
             Err(usage) => return self.say(&usage),
         };
         match ask {
+            PluginAsk::List(word) if self.setup.live && arg.trim() != "list" => self.open_plugins_panel(link, &word),
             PluginAsk::List(word) => self.list_plugins(link, word, None),
             PluginAsk::Add(name) => self.list_plugins(link, String::new(), Some((Verb::Add, name))),
             PluginAsk::Remove(name) => self.list_plugins(link, String::new(), Some((Verb::Remove, name))),
@@ -153,6 +193,9 @@ impl Session {
             Ok(result) => result,
             Err(reason) => return self.refused(&step, &reason),
         };
+        if step.is_panel() {
+            return self.panel_step(link, step, &result);
+        }
         match step {
             Step::Servers { remove: None } => self.say(&servers_text(&servers_from(&result))),
             Step::Servers { remove: Some(name) } => self.remove_server(link, &name, &servers_from(&result)),
@@ -173,6 +216,7 @@ impl Session {
             Step::LoginAsked { name } => self.login_address(&name, &result),
             Step::Hooks { ask } => self.hooks_listed(link, ask, &result),
             Step::HookWritten { done } => self.hook_written(link, &done),
+            _ => {}
         }
     }
 

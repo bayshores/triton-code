@@ -17,6 +17,9 @@ impl Session {
     fn notify_command(&mut self, arg: &str) {
         let usage = "usage: /notify on (a desktop notification and the bell) | bell | off";
         if arg.is_empty() {
+            if self.setup.live {
+                return self.open_notify_panel();
+            }
             return self.say(&format!("notify: {}\n{usage}", notify_setting(&self.setup.config.home).word()));
         }
         let Some(notify) = Notify::from_word(&arg.to_ascii_lowercase()) else { return self.say(usage) };

@@ -37,7 +37,7 @@ impl Session {
             "model" => self.model_command(&command.arg),
             "effort" => self.effort_command(&command.arg),
             "plan" => self.plan_command(),
-            "skills" => self.skills_command(),
+            "skills" => self.skills_command(link),
             "mcp" => self.mcp_command(link, &command.arg),
             "plugins" | "plugin" => self.plugins_command(link, &command.arg),
             "hooks" => self.hooks_command(link, &command.arg),
@@ -111,6 +111,9 @@ impl Session {
     }
 
     fn mode_command(&mut self, arg: &str) {
+        if arg.is_empty() && self.setup.live {
+            return self.open_mode_panel();
+        }
         match mode_from_name(arg) {
             Some(mode) => self.set_mode(mode),
             None if !arg.is_empty() => return self.say(&format!("unknown mode: {arg} (use supervised, edits, auto, full, or plan)")),
@@ -123,6 +126,9 @@ impl Session {
     /// /model: switch, or show the model and ask the gateway which ones it has.
     fn model_command(&mut self, arg: &str) {
         if arg.is_empty() {
+            if self.setup.live {
+                return self.open_model_panel();
+            }
             self.effects.push(Effect::ListModels);
             return self.say(&format!("model: {}", self.model));
         }
@@ -137,6 +143,9 @@ impl Session {
 
     /// /effort: say how long the model thinks and what it takes, or change it. The choice is kept for the next start.
     fn effort_command(&mut self, arg: &str) {
+        if arg.is_empty() && self.setup.live {
+            return self.open_effort_panel();
+        }
         let wanted = arg.to_ascii_lowercase();
         let effort = match wanted.as_str() {
             "" => return self.say(&format!("effort: {}\n{}", levels::shown(&self.model, self.effort.as_deref()), levels::choices(&self.model))),
@@ -152,6 +161,17 @@ impl Session {
 
     /// What the gateway answered to `Effect::ListModels`: its chat models, or why it could not say.
     pub fn models_listed(&mut self, models: Result<Vec<String>, String>) {
+        if matches!(self.panels.open.as_ref().map(|panel| &panel.kind), Some(crate::panel::PanelKind::Model { .. })) {
+            return match models {
+                Ok(names) if names.is_empty() => self.panel_status("The gateway listed no chat models for this key.", crate::theme::Tone::Warn),
+                Ok(names) => {
+                    if let Some(panel) = self.panels.open.as_mut() {
+                        panel.set_models(names);
+                    }
+                }
+                Err(reason) => self.panel_status(format!("Could not load models: {reason}"), crate::theme::Tone::Bad),
+            };
+        }
         match models {
             Ok(names) if names.is_empty() => self.say("The gateway listed no chat models for this key."),
             Ok(names) => {
@@ -174,7 +194,10 @@ impl Session {
         self.say("Plan mode is on. Ask for a plan; the agent only reads until you approve it.");
     }
 
-    fn skills_command(&mut self) {
+    fn skills_command(&mut self, link: &mut dyn Link) {
+        if self.setup.live {
+            return self.open_skills_panel(link);
+        }
         if self.skills.is_empty() {
             return self.say("No skills found. A skill is a folder with a SKILL.md in the skills folder of Triton Code's engine home.");
         }
@@ -231,6 +254,9 @@ impl Session {
         if !self.setup.live {
             return self.say("/tui works in the live interface only (not with --plain or piped input)");
         }
+        if arg.is_empty() {
+            return self.open_tui_panel();
+        }
         if arg != "fullscreen" && arg != "default" {
             let settings = read_settings(&self.setup.config.home);
             let now = if settings.get("tui").and_then(|view| view.as_str()) == Some("default") { "default" } else { "fullscreen" };
@@ -244,6 +270,9 @@ impl Session {
     /// /resume: list this folder's conversations, or go back to one by its number or id.
     fn resume_command(&mut self, link: &mut dyn Link, arg: &str) {
         if arg.is_empty() {
+            if self.setup.live {
+                return self.open_resume_panel(link);
+            }
             let asked = link.request("thread/list", json!({ "cwd": self.setup.cwd, "limit": 10 }));
             self.sent.insert(asked, Sent::Threads);
             return;
@@ -269,7 +298,7 @@ impl Session {
     }
 
     /// Leave the conversation: its agents end with it.
-    fn start_over(&mut self, link: &mut dyn Link) {
+    pub(super) fn start_over(&mut self, link: &mut dyn Link) {
         self.end_agents(link);
         self.help.reports.clear();
         self.log.clear();

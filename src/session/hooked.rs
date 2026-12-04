@@ -16,6 +16,7 @@ impl Session {
     /// /hooks: list the hooks, or trust or stop trusting the one with a number.
     pub(crate) fn hooks_command(&mut self, link: &mut dyn Link, arg: &str) {
         match parse_hooks(arg) {
+            Ok(HookAsk::List) if self.setup.live && arg.trim().is_empty() => self.open_hooks_panel(link),
             Ok(ask) => self.list_hooks(link, ask),
             Err(usage) => self.say(&usage),
         }
