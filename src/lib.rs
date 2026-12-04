@@ -40,6 +40,8 @@ pub mod oneshot;
 pub mod outcome;
 pub mod outside;
 pub mod pager;
+pub mod panel;
+pub mod panel_view;
 pub mod paths;
 pub mod plain;
 pub mod plugins;

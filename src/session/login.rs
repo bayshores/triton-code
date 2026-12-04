@@ -25,6 +25,9 @@ fn no_login(name: &str) -> String {
 impl Session {
     /// The engine refused a step of `/mcp` or `/plugins`. A login asked for a server that has none is said plainly.
     pub(crate) fn refused(&mut self, step: &Step, reason: &str) {
+        if step.is_panel() && self.panels.open.is_some() {
+            return self.panel_status(format!("{} failed: {reason}", step.what()), crate::theme::Tone::Bad);
+        }
         match step {
             Step::LoginAsked { name } if has_no_login(reason) => self.say(&no_login(name)),
             _ => self.fail(step.what(), reason),

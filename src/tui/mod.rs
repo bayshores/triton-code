@@ -8,6 +8,7 @@
 mod agents;
 mod ask;
 mod full;
+mod panel;
 mod typing;
 
 use std::path::{Path, PathBuf};
@@ -199,6 +200,8 @@ impl Tui {
         let before = self.editor.text();
         if let Some(card) = session.asking().cloned() {
             self.dialog_key(&card, key, session, link, now);
+        } else if session.panel().is_some() {
+            self.open_panel_key(key, session, link);
         } else if !self.search_key(key) && !self.row_key(key, session) && !self.panel_key(key, session) && !self.enter_row(key, session) {
             self.edit_key(key, session, link, now);
         }
@@ -371,8 +374,7 @@ impl Tui {
     /// What the input area shows, without the lists made for one drawing. During a
     /// dialog the text and the cursor are the dialog's.
     fn state<'a>(&'a self, session: &'a Session, ctx: &Ctx) -> DockState<'a> {
-        let dialog = self.dialog.as_ref();
-        let (chars, cursor) = self.typed();
+        let (dialog, (chars, cursor)) = (self.dialog.as_ref(), self.typed());
         DockState {
             mode: session.mode,
             model: &session.model,
@@ -386,6 +388,7 @@ impl Tui {
             word: &session.word.doing,
             shell: session.shell,
             asking: session.asking(),
+            panel: session.panel(),
             choice: dialog.map_or(0, |dialog| dialog.choice),
             chars,
             cursor,

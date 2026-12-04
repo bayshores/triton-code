@@ -4,6 +4,16 @@ Each version's section becomes its release notes on GitHub. Triton Code shows
 the `- ` lines once, on the first start of that version, and `/release-notes`
 shows them again.
 
+## 0.9.0
+
+- `/model`, `/skills`, `/mcp`, `/plugins`, `/hooks`, `/mode`, `/effort`, `/resume`, `/tui`, and `/notify` now open an interactive picker above the input instead of printing plain text.
+- `/model` lets you pick a model with arrow keys and adjust thinking effort with `←` and `→` before saving.
+- `/skills` lists all installed skills (on and off), supports `/` search, and toggles skills on or off with `space` or `enter`.
+- `/mcp` lists configured MCP servers (including disabled ones) with `/` search, `space` to toggle on or off, and `enter` to view tools, reload, log in, log out, or remove.
+- `/plugins` has `Installed`, `Discover`, and `Marketplaces` tabs (`tab` or `←`/`→`) with `/` search to enable, disable, install, or remove plugins.
+- `/hooks` lets you trust or untrust hooks right from the list with `space` or `enter`.
+- Commands with arguments (such as `/model <name>` or `/mcp add ...`) and `--plain` mode continue to work as before.
+
 ## 0.8.21
 
 - In plan mode, a placeholder plan (empty, a few words, or one `[...]` line) is no longer put to you to approve: the agent is asked once to do its research and write the real plan.

@@ -5,6 +5,7 @@ use serde_json::Value;
 use super::{Sent, Session, Skill};
 use crate::args::Mode;
 use crate::feed::feed;
+use crate::panel::{PanelKind, SkillEntry};
 use crate::protocol::{FOLDERS_NOTE, Incoming, Link, engine_version};
 use crate::report::engine_note;
 
@@ -77,7 +78,10 @@ impl Session {
                 self.threads_listed(result);
                 self.release(link);
             }
-            Sent::Skills => self.skills = skills_from(result),
+            Sent::Skills => {
+                self.skills = skills_from(result);
+                self.sync_skills_panel(all_skills_from(result));
+            }
             Sent::Rewind { index, code } => self.reverted(link, index, code),
             Sent::Unpictured { index } => self.unpictured(link, index, result),
             Sent::Named(name) => self.name_taken(name),
@@ -111,10 +115,7 @@ impl Session {
                 self.fail("Opening the conversation", reason);
                 self.quit();
             }
-            Sent::Threads => {
-                self.fail("Listing the conversations", reason);
-                self.release(link);
-            }
+            Sent::Threads => self.threads_failed(link, reason),
             Sent::Rewind { .. } | Sent::Unpictured { .. } => {
                 self.fail("Going back", reason);
                 self.release(link);
@@ -126,6 +127,15 @@ impl Session {
             }
             Sent::Other(what) => self.request_failed(link, what, reason),
         }
+    }
+
+    fn threads_failed(&mut self, link: &mut dyn Link, reason: &str) {
+        if matches!(self.panels.open.as_ref().map(|panel| &panel.kind), Some(PanelKind::Resume { .. })) {
+            self.panel_status(format!("Listing conversations failed: {reason}"), crate::theme::Tone::Bad);
+        } else {
+            self.fail("Listing the conversations", reason);
+        }
+        self.release(link);
     }
 
     /// A message, a shell command or a stop the engine did not take: the turn it was to start never runs.
@@ -172,6 +182,12 @@ impl Session {
         let shown = |thread: &Value| if text(thread, "name").is_empty() { text(thread, "preview") } else { text(thread, "name") }.to_string();
         let row = |thread: &Value| (text(thread, "id").to_string(), shown(thread));
         self.threads.listed = result["data"].as_array().into_iter().flatten().map(row).collect();
+        if matches!(self.panels.open.as_ref().map(|panel| &panel.kind), Some(PanelKind::Resume { .. })) {
+            if let Some(panel) = self.panels.open.as_mut() {
+                panel.set_threads(self.threads.listed.clone());
+            }
+            return;
+        }
         if self.threads.listed.is_empty() {
             return self.say("No conversations saved for this folder yet.");
         }
@@ -263,5 +279,22 @@ fn skills_from(result: &Value) -> Vec<Skill> {
         groups.flat_map(|group| group["skills"].as_array().into_iter().flatten()).filter(|skill| skill["enabled"] != false).map(skill).collect();
     skills.sort_by(|a, b| a.name.cmp(&b.name));
     skills.dedup_by(|a, b| a.name == b.name);
+    skills
+}
+
+/// Every skill reported by `skills/list` (both enabled and disabled), for `/skills`.
+fn all_skills_from(result: &Value) -> Vec<SkillEntry> {
+    let entry = |skill: &Value| SkillEntry {
+        name: text(skill, "name").to_string(),
+        about: text(skill, "description").to_string(),
+        path: text(skill, "path").to_string(),
+        enabled: skill["enabled"] != false,
+        scope: text(skill, "scope").to_string(),
+        plugin: skill["pluginId"].as_str().map(str::to_string),
+    };
+    let groups = result["data"].as_array().into_iter().flatten();
+    let mut skills: Vec<SkillEntry> = groups.flat_map(|group| group["skills"].as_array().into_iter().flatten()).map(entry).collect();
+    skills.sort_by(|a, b| a.name.cmp(&b.name));
+    skills.dedup_by(|a, b| a.path == b.path && a.name == b.name);
     skills
 }

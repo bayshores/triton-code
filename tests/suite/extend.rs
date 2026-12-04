@@ -7,7 +7,7 @@ use triton_code::args::Mode;
 use triton_code::protocol::Incoming;
 
 use crate::FakeLink;
-use crate::session::{answer, methods, notice, open, play, said};
+use crate::session::{answer, methods, notice, open, open_plain, play, said};
 
 fn listed_plugins() -> Value {
     json!({ "marketplaces": [{ "name": "team", "path": "/m/marketplace.json", "plugins": [
@@ -46,7 +46,7 @@ fn saying_no_to_a_tool_declines_it_and_marks_the_step_refused() {
 
 #[test]
 fn mcp_lists_the_servers_with_their_tools() {
-    let (mut session, mut link) = open("extend-mcp-list", Mode::Auto);
+    let (mut session, mut link) = open_plain("extend-mcp-list", Mode::Auto);
     session.line(&mut link, "/mcp");
     assert_eq!(last(&link), ("mcpServerStatus/list", &json!({ "detail": "full" })));
     answer(&mut session, &mut link, 3, json!({ "data": [{ "name": "dice", "tools": { "roll": {} }, "authStatus": "unsupported" }] }));
@@ -87,7 +87,7 @@ fn mcp_remove_takes_out_an_own_server_and_points_to_the_plugin_for_one_it_brough
 
 #[test]
 fn during_a_turn_the_lists_work_and_a_change_waits_for_the_turn_to_end() {
-    let (mut session, mut link) = open("extend-busy", Mode::Auto);
+    let (mut session, mut link) = open_plain("extend-busy", Mode::Auto);
     session.line(&mut link, "hello");
     let sent = link.requests.len();
     session.line(&mut link, "/mcp add docs node");

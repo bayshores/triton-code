@@ -40,6 +40,10 @@ pub struct Plugin {
     pub name: String,
     /// Whether it is installed.
     pub installed: bool,
+    /// Whether it is switched on.
+    pub enabled: bool,
+    /// Short description from the plugin's metadata, if any.
+    pub about: String,
 }
 
 /// A marketplace and what it lists.
@@ -86,7 +90,12 @@ pub fn market_source(source: &str, cwd: &str, home: &str) -> String {
 /// The marketplaces in the engine's answer to `plugin/list`.
 pub fn markets_from(result: &Value) -> Vec<Market> {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-    let plugin = |plugin: &Value| Plugin { id: text(&plugin["id"]), name: text(&plugin["name"]), installed: plugin["installed"] == true };
+    let plugin = |plugin: &Value| {
+        let installed = plugin["installed"] == true;
+        let enabled = plugin["enabled"].as_bool().unwrap_or(installed);
+        let about = plugin["interface"]["shortDescription"].as_str().unwrap_or_default().to_string();
+        Plugin { id: text(&plugin["id"]), name: text(&plugin["name"]), installed, enabled, about }
+    };
     let market = |market: &Value| {
         let mut plugins: Vec<Plugin> = market["plugins"].as_array().into_iter().flatten().map(plugin).collect();
         plugins.sort_by(|a, b| a.name.cmp(&b.name));

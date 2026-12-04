@@ -7,7 +7,7 @@ use triton_code::args::Mode;
 use triton_code::hooks::{HookAsk, Trust, USAGE, hook_note, hooks_from, hooks_text, parse_hooks, pick_hook, trust_write, untrust_write, when};
 use triton_code::protocol::Incoming;
 
-use crate::session::{answer, methods, notice, open, said};
+use crate::session::{answer, methods, notice, open, open_plain, said};
 
 const KEY: &str = "hookkit@team:hooks/hooks.json:user_prompt_submit:0:0";
 
@@ -102,7 +102,7 @@ fn a_hook_that_ran_quietly_is_not_mentioned_and_one_that_blocked_or_failed_is() 
 
 #[test]
 fn hooks_lists_them_and_trusting_one_writes_the_settings_and_lists_again() {
-    let (mut session, mut link) = open("hooks-trust", Mode::Auto);
+    let (mut session, mut link) = open_plain("hooks-trust", Mode::Auto);
     session.line(&mut link, "/hooks");
     let (method, params) = link.requests.last().expect("a request");
     assert_eq!((method.as_str(), params["cwds"].as_array().map(Vec::len)), ("hooks/list", Some(1)));

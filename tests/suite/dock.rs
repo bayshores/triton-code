@@ -27,6 +27,7 @@ pub const BASE: DockState = DockState {
     word: "Surfing",
     shell: false,
     asking: None,
+    panel: None,
     choice: 0,
     chars: &[],
     cursor: 0,

@@ -137,7 +137,7 @@ impl Tui {
     pub fn draw(&mut self, session: &Session, ctx: &Ctx, height: usize) -> String {
         self.height = height;
         self.sync(session, ctx.now);
-        if session.asking().is_some() {
+        if session.asking().is_some() || session.panel().is_some() {
             self.close_pager();
         }
         self.feed_pager(session, ctx, height);
@@ -199,7 +199,7 @@ impl Tui {
     /// Ctrl+O opens the detail view, unless a question is waiting. While open it takes every key.
     pub(super) fn detail_key(&mut self, key: Key, session: &Session) -> bool {
         if self.pager.is_none() {
-            let opens = key.ctrl && key.press == Press::Char('o') && session.asking().is_none();
+            let opens = key.ctrl && key.press == Press::Char('o') && session.asking().is_none() && session.panel().is_none();
             if opens {
                 self.open_pager(session);
             }
@@ -320,7 +320,8 @@ impl Tui {
             Some(Hit::Item(index)) if session.toggle(self.chats.shown, index) => self.scroll = Scroll { top, follow: false },
             Some(Hit::Input(cursor)) => self.place_cursor(cursor),
             Some(Hit::List(index)) => self.pick(index, session),
-            Some(Hit::Answer(row)) => self.dialog_click((serial, row), session, link, now),
+            Some(Hit::Answer(row)) if session.asking().is_some() => self.dialog_click((serial, row), session, link, now),
+            Some(Hit::Answer(row)) if session.panel().is_some() => self.open_panel_click(row, session, link),
             Some(Hit::Agent(chat)) => self.open_chat(chat, session),
             _ => {}
         }
