@@ -320,7 +320,7 @@ impl Tui {
     /// the second press.
     fn ctrl_c(&mut self, session: &mut Session, link: &mut dyn Link, now: u64) {
         if !self.editor.chars.is_empty() {
-            return self.editor.set_text("");
+            return self.editor.clear();
         }
         if self.stop_chat(session, link) {
             return;
@@ -338,7 +338,7 @@ impl Tui {
     /// what is typed, or on an empty input asks which message to go back to.
     fn escape(&mut self, session: &mut Session, link: &mut dyn Link, now: u64) {
         if self.editor.text() == "!" {
-            return self.editor.set_text("");
+            return self.editor.clear();
         }
         if self.chats.shown.is_some() {
             return self.open_chat(None, session);
@@ -351,7 +351,7 @@ impl Tui {
         if second && self.editor.chars.is_empty() {
             session.rewind();
         } else if second {
-            self.editor.set_text("");
+            self.editor.clear();
         }
         self.esc_at = (!second).then_some(now);
     }

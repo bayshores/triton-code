@@ -201,6 +201,23 @@ fn ctrl_c_clears_typed_text_and_with_none_the_second_press_exits() {
 }
 
 #[test]
+fn clearing_a_recalled_line_puts_the_arrows_back_after_the_newest_input() {
+    let mut rig = rig("tui-clear-recall");
+    rig.tui.editor.set_history(vec!["first".to_string(), "second".to_string()]);
+    rig.press(Press::Up);
+    rig.press(Press::Up);
+    assert_eq!(rig.tui.editor.text(), "first");
+    rig.key(Key::ctrl('c'));
+    rig.press(Press::Up);
+    assert_eq!(rig.tui.editor.text(), "second", "after ctrl+c, up starts again from the newest input");
+    rig.press(Press::Escape);
+    rig.press(Press::Escape);
+    assert_eq!(rig.tui.editor.text(), "");
+    rig.press(Press::Up);
+    assert_eq!(rig.tui.editor.text(), "second", "after two escapes, up starts again from the newest input");
+}
+
+#[test]
 fn ctrl_c_and_escape_stop_a_turn_on_the_first_press() {
     let mut rig = rig("tui-stop");
     rig.start_turn();

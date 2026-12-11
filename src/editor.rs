@@ -115,6 +115,11 @@ impl Editor {
         self.cursor = self.chars.len();
     }
 
+    /// Empty the line; the arrows start again after the newest earlier input.
+    pub fn clear(&mut self) {
+        self.put_draft((Vec::new(), 0));
+    }
+
     /// Start with these earlier inputs, oldest first.
     pub fn set_history(&mut self, history: Vec<String>) {
         self.recall = history.len();
@@ -146,8 +151,7 @@ impl Editor {
         if !text.trim().is_empty() && self.history.last() != Some(&text) {
             self.history.push(text.clone());
         }
-        self.recall = self.history.len();
-        self.set_text("");
+        self.clear();
         text
     }
 
